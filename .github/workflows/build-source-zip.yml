@@ -99,7 +99,7 @@ jobs:
           }
           NODE
 
-      - name: Create deployable source zip (git archive: no wrapper dir, export-ignore applied)
+      - name: Create deployable source zip (git archive, no wrapper dir, export-ignore applied)
         run: |
           git archive --format=zip --output=ai-shenlun-review-deploy.zip HEAD
           ls -l ai-shenlun-review-deploy.zip
