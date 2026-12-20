@@ -1,0 +1,150 @@
+name: build-source-zip
+
+# 推送版本 tag（v*）或手动触发：安装依赖 -> 跑全部测试 -> 构建 -> 校验平台打包规则 ->
+# 产出可直接上传到 CloudBase 云应用创作空间的干净源码 ZIP（无外层目录、无 .github/.gitignore/隐藏路径），
+# 并附加到同名 GitHub Release 方便下载。
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.5
+
+      - name: Setup Node.js 20.19
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.19.0'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prod=false
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Build frontend
+        run: pnpm run build
+
+      - name: Validate CloudBase packaging rules (source files)
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process')
+          const fs = require('node:fs')
+          const path = require('node:path')
+
+          const EXCLUDE = [/^\.github\//, /^\.gitignore$/, /^\.gitattributes$/]
+          const ALLOWED_EXT = new Set([
+            '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.json', '.html', '.css', '.scss', '.less',
+            '.md', '.txt', '.svg', '.yaml', '.yml', '.jpg', '.jpeg', '.png', '.webp', '.woff2'
+          ])
+          const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
+            .split('\0')
+            .filter(Boolean)
+            .filter((rel) => !EXCLUDE.some((re) => re.test(rel)))
+
+          const errors = []
+          let total = 0
+          let maxBytes = 0
+          const required = [
+            'package.json', 'pnpm-lock.yaml', 'cloudbaserc.json', 'cloudbase.app.json',
+            'index.html', 'functions/api/index.js', 'functions/api/package.json',
+            'functions/student-api/server.js', 'functions/student-api/package.json',
+            'functions/student-api/scf_bootstrap'
+          ]
+          for (const req of required) {
+            if (!tracked.includes(req)) errors.push('缺少必需文件: ' + req)
+          }
+          if (tracked.length > 512) errors.push('文件数超过 512: ' + tracked.length)
+
+          for (const rel of tracked) {
+            if (/(^|\/)\./.test(rel)) errors.push('隐藏路径（平台禁止）: ' + rel)
+            if (/(^|\/)(node_modules|dist|build|coverage|vendor|target)(\/|$)/.test(rel)) {
+              errors.push('禁止目录: ' + rel)
+            }
+            if (rel.includes('\\')) errors.push('反斜杠路径: ' + rel)
+            const base = path.basename(rel)
+            const ext = path.extname(base).toLowerCase()
+            const allowedSpecial = rel === 'functions/student-api/scf_bootstrap' || base === 'scf_bootstrap'
+            if (!ALLOWED_EXT.has(ext) && !allowedSpecial) errors.push('不允许的扩展名: ' + rel)
+            const size = fs.statSync(rel).size
+            total += size
+            if (size > maxBytes) maxBytes = size
+            if (/(^|\/)(sesapp\.js|cloudbase-config\.json|cloudbase-release\.json)$/.test(rel)) {
+              errors.push('平台注入文件不得提交: ' + rel)
+            }
+          }
+          if (total > 4 * 1024 * 1024) errors.push('源码总量超过 4 MiB: ' + total + ' bytes')
+
+          console.log(`validated files=${tracked.length} total=${total} bytes maxFile=${maxBytes} bytes`)
+          if (errors.length) {
+            console.error(errors.slice(0, 40).join('\n'))
+            process.exit(1)
+          }
+          NODE
+
+      - name: Create deployable source zip (git archive: no wrapper dir, export-ignore applied)
+        run: |
+          git archive --format=zip --output=ai-shenlun-review-deploy.zip HEAD
+          ls -l ai-shenlun-review-deploy.zip
+          unzip -Z1 ai-shenlun-review-deploy.zip > zip-entries.txt
+          wc -l zip-entries.txt
+          if grep -Eq '(^|/)\.' zip-entries.txt; then echo '隐藏路径进包了'; cat zip-entries.txt; exit 1; fi
+          if grep -Eq '(^|/)(node_modules|dist|build|\.git)(/|$)' zip-entries.txt; then echo '禁止目录进包了'; exit 1; fi
+          head -n 12 zip-entries.txt
+
+      - name: Package size limits
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs')
+          const { execFileSync } = require('node:child_process')
+          const entries = fs.readFileSync('zip-entries.txt', 'utf8').split(/\r?\n/).filter(Boolean)
+          let total = 0
+          for (const rel of entries) total += fs.statSync(rel).size
+          const zipBytes = fs.statSync('ai-shenlun-review-deploy.zip').size
+          console.log(`files=${entries.length} uncompressed=${total} zip=${zipBytes}`)
+          if (entries.length > 512) throw new Error('文件数超过 512')
+          if (total > 4 * 1024 * 1024) throw new Error('解压源码总量超过 4 MiB')
+          if (zipBytes > 12 * 1024 * 1024) throw new Error('ZIP 超过 12 MiB')
+          NODE
+          rm -f zip-entries.txt
+
+      - name: Upload source zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-shenlun-review-source
+          path: ai-shenlun-review-deploy.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach zip to GitHub Release (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ai-shenlun-review-deploy.zip --clobber
+          else
+            gh release create "$TAG" ai-shenlun-review-deploy.zip \
+              --title "AI 申论批改 $TAG" \
+              --notes "CloudBase 云应用干净源码包：不含 node_modules / dist / .github / .gitignore / 密钥，可直接导入新企业创作空间部署。" \
+              --verify-tag
+          fi
