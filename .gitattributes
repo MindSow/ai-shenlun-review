@@ -1,0 +1,4 @@
+# git archive 导出时排除仓库自身文件：产出的 zip 根目录直接是平台可导入的干净源码
+.github export-ignore
+.gitignore export-ignore
+.gitattributes export-ignore
