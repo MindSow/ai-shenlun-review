@@ -1,0 +1,31 @@
+{
+  "version": "2.1",
+  "app": {
+    "root": ".",
+    "framework": "vite",
+    "installCommand": "pnpm install --frozen-lockfile --prod=false",
+    "buildCommand": "pnpm run build",
+    "outputDir": "dist"
+  },
+  "functions": [
+    {
+      "name": "api",
+      "dir": "functions/api",
+      "type": "Event",
+      "handler": "index.main",
+      "runtime": "Nodejs20.19",
+      "installDependency": true,
+      "timeout": 60
+    },
+    {
+      "name": "student-api",
+      "dir": "functions/student-api",
+      "type": "HTTP",
+      "path": "/mcp",
+      "runtime": "Nodejs20.19",
+      "installDependency": true,
+      "timeout": 20,
+      "memorySize": 256
+    }
+  ]
+}

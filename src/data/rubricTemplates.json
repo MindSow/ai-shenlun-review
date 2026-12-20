@@ -1,0 +1,257 @@
+{
+  "schema_version": 1,
+  "layer": "reusable",
+  "title": "评分标准·可复用层（题型模板）",
+  "note": "本层只提供题型级骨架与通用维度规则，不包含任何题目专属的内容要点。实例化时由模板与逐题内容要点合成一份冻结的 rubric；评分时只读冻结实例，不再回读模板。",
+  "placeholder_syntax": "{{name}}",
+  "version_policy": "append_only",
+  "templates": [
+    {
+      "template_id": "TPL-SUMMARY",
+      "template_version": 1,
+      "question_type": "summary",
+      "title": "归纳概括题·评分模板",
+      "supported": true,
+      "scoring_strategy": "assign",
+      "version_policy": "append_only",
+      "note": "可复用：结构与条理规则、分组骨架；不可复用：内容要点判据（来自本题给定资料）。",
+      "groups": [
+        {
+          "name": "内容要点",
+          "layer": "content",
+          "required": true,
+          "min_rules": 1,
+          "max_rules": 12,
+          "note": "逐题编写，判据与负面示例必须来自本题给定资料"
+        },
+        {
+          "name": "结构与条理",
+          "layer": "generic",
+          "required": true,
+          "min_rules": 1,
+          "max_rules": 1,
+          "note": "由通用规则展开，不需要逐题重写"
+        }
+      ],
+      "generic_rules": [
+        {
+          "template_rule_id": "SUMMARY-STRUCTURE-1",
+          "code_hint": "S1",
+          "group": "结构与条理",
+          "max_score": 1,
+          "required": true,
+          "criterion": "全文有总括句，分条清晰（出现「一是/二是」或「1./2.」等序号），且字数在 {{word_min}}—{{word_max}} 字之间",
+          "negative_example": "无总括句直接罗列，或未分条，或字数明显偏离 {{word_min}}—{{word_max}} 区间",
+          "tags": ["结构清晰"],
+          "variables": ["word_min", "word_max"],
+          "note": "可复用维度：结构条理"
+        }
+      ]
+    },
+    {
+      "template_id": "TPL-ANALYSIS",
+      "template_version": 1,
+      "question_type": "analysis",
+      "title": "综合分析题·评分模板",
+      "supported": true,
+      "scoring_strategy": "assign",
+      "version_policy": "append_only",
+      "note": "可复用：四段式分组骨架（释义→作用→原因→收束）与可选条理规则；不可复用：每段的内容要点判据。",
+      "groups": [
+        {
+          "name": "释义",
+          "layer": "content",
+          "required": true,
+          "min_rules": 1,
+          "max_rules": 1,
+          "note": "点明词句在材料中的实质含义"
+        },
+        {
+          "name": "作用",
+          "layer": "content",
+          "required": false,
+          "min_rules": 0,
+          "max_rules": 4,
+          "note": "回答「这句话带来了哪些实际变化/意义」，逐题编写"
+        },
+        {
+          "name": "原因",
+          "layer": "content",
+          "required": false,
+          "min_rules": 0,
+          "max_rules": 4,
+          "note": "回答「为什么能做到」，逐题编写"
+        },
+        {
+          "name": "收束",
+          "layer": "content",
+          "required": false,
+          "min_rules": 0,
+          "max_rules": 2,
+          "note": "总结或对策落脚，可选"
+        },
+        {
+          "name": "作答条理",
+          "layer": "generic",
+          "required": false,
+          "min_rules": 0,
+          "max_rules": 1,
+          "note": "可选启用：需要单独给条理/字数分时展开"
+        }
+      ],
+      "generic_rules": [
+        {
+          "template_rule_id": "ANALYSIS-LENGTH-1",
+          "code_hint": "T1",
+          "group": "作答条理",
+          "max_score": 2,
+          "required": false,
+          "criterion": "作答分条或分段清晰，且字数不超过 {{word_limit}} 字",
+          "negative_example": "通篇不分段，或字数明显超出 {{word_limit}} 字",
+          "tags": ["条理", "字数"],
+          "variables": ["word_limit"],
+          "note": "可选通用规则：默认不计分，实例化时显式启用"
+        }
+      ]
+    },
+    {
+      "template_id": "TPL-MEASURE",
+      "template_version": 1,
+      "question_type": "measure",
+      "title": "提出对策题·评分模板",
+      "supported": true,
+      "scoring_strategy": "assign",
+      "version_policy": "append_only",
+      "note": "可复用：对策内容的分组骨架与针对性/语言两条可选通用规则；不可复用：具体对策要点。",
+      "groups": [
+        {
+          "name": "对策要点",
+          "layer": "content",
+          "required": true,
+          "min_rules": 1,
+          "max_rules": 12,
+          "note": "逐题编写，对策要点必须来自材料问题"
+        },
+        {
+          "name": "作答语言",
+          "layer": "generic",
+          "required": false,
+          "min_rules": 0,
+          "max_rules": 1,
+          "note": "可选启用：分条与字数"
+        }
+      ],
+      "generic_rules": [
+        {
+          "template_rule_id": "MEASURE-PERTINENCE-1",
+          "code_hint": "P1",
+          "group": "对策要点",
+          "max_score": 2,
+          "required": false,
+          "criterion": "每条对策均与材料中的具体问题一一对应，出现材料问题关键词或「针对……问题」的对应表述",
+          "negative_example": "对策与材料问题无对应关系，或通篇模板化套话",
+          "tags": ["针对性"],
+          "variables": [],
+          "note": "可复用维度：针对性"
+        },
+        {
+          "template_rule_id": "MEASURE-LANG-1",
+          "code_hint": "L1",
+          "group": "作答语言",
+          "max_score": 2,
+          "required": false,
+          "criterion": "对策分条书写、语言规范，且字数不超过 {{word_limit}} 字",
+          "negative_example": "对策不分条，或明显超出 {{word_limit}} 字",
+          "tags": ["分条", "字数"],
+          "variables": ["word_limit"],
+          "note": "可复用维度：语言与字数"
+        }
+      ]
+    },
+    {
+      "template_id": "TPL-EXECUTION",
+      "template_version": 1,
+      "question_type": "execution",
+      "title": "贯彻执行题（应用文）·评分模板",
+      "supported": true,
+      "scoring_strategy": "assign",
+      "version_policy": "append_only",
+      "note": "可复用：格式三项（标题观点/文种体例/语言字数）；不可复用：内容要点判据。",
+      "groups": [
+        {
+          "name": "格式",
+          "layer": "generic",
+          "required": true,
+          "min_rules": 3,
+          "max_rules": 3,
+          "note": "由通用规则展开"
+        },
+        {
+          "name": "内容",
+          "layer": "content",
+          "required": true,
+          "min_rules": 1,
+          "max_rules": 12,
+          "note": "逐题编写，内容要点必须来自本题材料"
+        }
+      ],
+      "generic_rules": [
+        {
+          "template_rule_id": "EXECUTION-FORMAT-1",
+          "code_hint": "F1",
+          "group": "格式",
+          "max_score": 2,
+          "required": true,
+          "criterion": "必须有标题，且标题本身即观点（如「以赛聚智 以才兴产」这类带判断的表述）",
+          "negative_example": "标题中性化，如「关于博士后大赛的短评」「第二届全国博士后创新创业大赛述评」，只陈述对象而无态度",
+          "tags": ["标题观点", "必答点"],
+          "variables": [],
+          "note": "可复用维度：标题观点"
+        },
+        {
+          "template_rule_id": "EXECUTION-FORMAT-2",
+          "code_hint": "F2",
+          "group": "格式",
+          "max_score": 2,
+          "required": true,
+          "criterion": "必须符合{{doc_type}}体例：开篇亮观点、中间分层论述、结尾升华；不得分条编号",
+          "negative_example": "写成「一、二、三、四」的工作报告式，或通篇平铺无开篇观点",
+          "tags": ["文种体例", "必答点"],
+          "variables": ["doc_type"],
+          "note": "可复用维度：文种体例"
+        },
+        {
+          "template_rule_id": "EXECUTION-FORMAT-3",
+          "code_hint": "F3",
+          "group": "格式",
+          "max_score": 2,
+          "required": true,
+          "criterion": "语言凝练且有评论味道，字数在 {{word_min}}—{{word_max}} 字之间",
+          "negative_example": "字数明显不足 {{word_min}} 或超出 {{word_max}}；或语言为纯陈述、无评论口吻",
+          "tags": ["语言字数"],
+          "variables": ["word_min", "word_max"],
+          "note": "可复用维度：语言与字数"
+        }
+      ]
+    },
+    {
+      "template_id": "TPL-ESSAY",
+      "template_version": 1,
+      "question_type": "essay",
+      "title": "文章写作题·评分模板（档位制，未实现）",
+      "supported": false,
+      "scoring_strategy": "tiered",
+      "version_policy": "append_only",
+      "note": "大作文先定档再档内浮动，无法用采分点累加表达；本版只登记模板结构，不支持自动评分与实例化。",
+      "tiers": [
+        { "name": "一类文", "min_score": 33, "max_score": 40 },
+        { "name": "二类文", "min_score": 25, "max_score": 32 },
+        { "name": "三类文", "min_score": 17, "max_score": 24 },
+        { "name": "四类文", "min_score": 0, "max_score": 16 }
+      ],
+      "groups": [],
+      "generic_rules": [],
+      "reusable_dimensions": ["立意", "结构", "论证", "语言", "卷面"]
+    }
+  ]
+}

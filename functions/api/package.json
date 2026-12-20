@@ -1,0 +1,14 @@
+{
+  "name": "api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "申论批改唯一后端云函数：状态机裁决、读写与聚合统计（Nodejs20.19 / CommonJS）",
+  "main": "index.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.1",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0"
+  }
+}

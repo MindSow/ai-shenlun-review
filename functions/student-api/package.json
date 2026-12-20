@@ -1,0 +1,10 @@
+{
+  "name": "student-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "学员端公网 API：HTTP 云函数，挂载在应用域名的公网路径上，不依赖 CloudBase 员工会话",
+  "main": "server.js",
+  "dependencies": {
+    "@cloudbase/node-sdk": "4.2.1"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "collections": [
+    "users",
+    "classes",
+    "class_members",
+    "teacher_scopes",
+    "assignments",
+    "questions",
+    "submissions",
+    "submission_pages",
+    "submission_events",
+    "reviews",
+    "audit_logs",
+    "ai_usage",
+    "rubrics",
+    "app_config",
+    "students",
+    "papers",
+    "ai_reports"
+  ],
+  "buckets": [
+    "submission_images"
+  ],
+  "collection_access": {
+    "users": "team_read_owner_write",
+    "classes": "team_read_owner_write",
+    "class_members": "team_read_owner_write",
+    "teacher_scopes": "team_read_owner_write",
+    "assignments": "team_read_owner_write",
+    "questions": "team_read_owner_write",
+    "submissions": "team_read_owner_write",
+    "submission_pages": "team_read_owner_write",
+    "submission_events": "team_read_owner_write",
+    "reviews": "team_read_owner_write",
+    "audit_logs": "team_read_owner_write",
+    "ai_usage": "team_read_owner_write",
+    "rubrics": "team_read_owner_write",
+    "app_config": "owner",
+    "students": "team_read_owner_write",
+    "papers": "team_read_owner_write",
+    "ai_reports": "team_read_owner_write"
+  }
+}

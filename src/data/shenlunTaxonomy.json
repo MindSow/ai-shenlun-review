@@ -1,0 +1,601 @@
+{
+  "schema_version": 1,
+  "schema": "shenlun.taxonomy/1",
+  "title": "申论题目与评分标准标准化类目",
+  "note": "题目类目用于命题识别、档案归档与评分模板选择；评分标准类目用于采分点分组、判据维度与给分方式。两层正交：题型大类固定 5 类（与 QUESTION_TYPES 一致），子类、要素、评分维度均为有限枚举；开放描述写入 tags/note，不新造 code。",
+  "principles": [
+    "有限枚举：一级题型沿用现有 5 类（summary/analysis/measure/execution/essay）；二级子类使用 '题型.子类' 编码，机器只认本表。",
+    "正交拆分：题型（考什么能力）× 要素（问题/原因/做法/成效…）× 材料范围 × 文种/身份/对象 × 分值字数，避免组合爆炸。",
+    "两层评分：得分主项（内容要点）必须逐题来自给定资料（content 层）；结构、格式、语言、字数等通用维度由题型模板展开（generic 层）。",
+    "给分方式：前四类按点给分（assign：appeared/not_appeared/uncertain 机械累加）；文章写作按档给分（tiered：先定档、档内浮动）；扣分制（deduct）只预留不自动扣。",
+    "采分点必填可检验判据 + 负面示例；未确认（pending）的采分点不得入库或计分。"
+  ],
+  "answer_elements": [
+    { "code": "problem", "label": "问题/短板", "markers": ["问题", "不足", "短板", "困境", "隐患", "缺失", "表现"] },
+    { "code": "cause", "label": "原因", "markers": ["原因", "为什么", "成因", "根源", "症结"] },
+    { "code": "effect", "label": "成效/意义/影响", "markers": ["成效", "意义", "影响", "作用", "危害", "变化", "价值"] },
+    { "code": "measure", "label": "做法/对策/建议", "markers": ["做法", "举措", "措施", "对策", "建议", "经验", "路径", "启示"] },
+    { "code": "feature", "label": "特点/特征", "markers": ["特点", "特征", "特性", "优势", "亮点"] },
+    { "code": "change", "label": "变化/对比", "markers": ["变化", "前后", "新旧", "对比", "不同", "相同", "异同"] },
+    { "code": "viewpoint", "label": "观点/评价", "markers": ["理解", "含义", "评析", "评价", "看法", "认识", "反驳", "回应", "短评"] },
+    { "code": "relation", "label": "关系/逻辑", "markers": ["关系", "联系", "相辅相成", "辩证", "统一", "促进", "制约"] },
+    { "code": "fact", "label": "事实/数据/案例", "markers": ["数据", "案例", "事例", "统计", "占比", "完成"] },
+    { "code": "subject", "label": "主体/机制/流程", "markers": ["主体", "部门", "机制", "制度", "流程", "平台", "联动"] }
+  ],
+  "material_scopes": [
+    { "code": "single", "label": "单则材料", "note": "限定「给定资料 1」等单则" },
+    { "code": "multiple", "label": "多则材料", "note": "限定「给定资料 1—3」等指定范围" },
+    { "code": "all", "label": "全篇材料", "note": "不限定或「结合给定资料」" }
+  ],
+  "question_types": [
+    {
+      "code": "summary",
+      "label": "归纳概括",
+      "definition": "按照题干限定对象与要素，从给定资料中准确提炼、归类、分条呈现要点；不展开分析、不提对策（除非设问要求）。",
+      "ability": "信息筛选、要素提炼、分类归纳、简洁表达",
+      "scoring_strategy": "assign",
+      "template_id": "TPL-SUMMARY",
+      "default_total_score": [10, 20],
+      "default_word_limit": [150, 300],
+      "score_focus": "内容要点为得分主体（约 85%–95%）；结构与条理（总括句、分条、字数）1–2 分",
+      "dimensions": [
+        { "dimension": "content", "group": "内容要点", "weight_percent": "85-95", "required": true, "note": "逐题编写，判据与负面示例必须来自本题资料" },
+        { "dimension": "structure", "group": "结构与条理", "weight_percent": "5-15", "required": true, "note": "模板必选通用规则：总括句 + 分条 + 字数区间" }
+      ],
+      "subtypes": [
+        {
+          "code": "summary.single_element",
+          "label": "单一要素概括",
+          "definition": "只归纳一个问题、一个对象、一个要素（如做法/成效/问题/原因/特点/变化/优势/危害/表现/现状）。",
+          "prompt_markers": ["概括……的主要做法", "归纳……的成效", "概括……问题", "指出……的特点", "分析……变化"],
+          "score_focus": "该要素的要点齐全、表述准确、每条可对应材料中的关键词或数据",
+          "common_mistakes": ["答非所问（换成原因/影响）", "照抄长句超字数", "只罗列现象无概括词"]
+        },
+        {
+          "code": "summary.multi_element",
+          "label": "多要素复合概括",
+          "definition": "一题要求归纳两个及以上要素或两问（如「成效与问题」「做法及成效」「问题、原因与建议」）。",
+          "prompt_markers": ["概括……的成效与问题", "归纳……的做法和意义", "分别概括……"],
+          "score_focus": "按要素分组完整闭合、问几答几、要素不串位；各要素分值分别闭合",
+          "common_mistakes": ["漏答其中一问", "要素混在一起无法区分", "各要素分值分配失当"]
+        },
+        {
+          "code": "summary.case_experience",
+          "label": "经验做法归纳",
+          "definition": "总结某地/某主体的成功做法、可复制经验或启示。",
+          "prompt_markers": ["总结……的经验", "概括……的做法", "……带来的启示", "可复制可推广"],
+          "score_focus": "可迁移的动作+机制+成效；主体明确、动词具体、不空泛表态",
+          "common_mistakes": ["写成心得体会或评价", "缺主体和具体动作", "把结果当做法"]
+        },
+        {
+          "code": "summary.comparison",
+          "label": "比较变化概括",
+          "definition": "比较两地/两种模式/前后时期的异同、变化或优劣。",
+          "prompt_markers": ["比较……异同", "……前后变化", "……的不同", "对比……做法"],
+          "score_focus": "比较维度齐全、逐项对应、有明确对比词（较之/由……变为……/同/异）",
+          "common_mistakes": ["只分列不比较", "维度错位", "缺结论性归纳"]
+        },
+        {
+          "code": "summary.info_extract",
+          "label": "信息提取/表格式概括",
+          "definition": "按给定表头、空格、条目或流程提取关键词、数据、主体、步骤，字数/格式约束严格。",
+          "prompt_markers": ["根据资料完成表格", "填写空格", "概括各环节", "用不超过……字说明"],
+          "score_focus": "逐项对应、信息准确、不超出字数、不改变原意",
+          "common_mistakes": ["错填到别的空", "抄整句超字数", "自己改写造成信息失真"]
+        }
+      ]
+    },
+    {
+      "code": "analysis",
+      "label": "综合分析",
+      "definition": "对词句、观点、现象、做法或关系展开分析：先亮明理解/立场，再分层论证原因、作用、关系或影响，最后收束结论或落脚。",
+      "ability": "理解阐释、辩证分析、逻辑论证、观点提炼",
+      "scoring_strategy": "assign",
+      "template_id": "TPL-ANALYSIS",
+      "default_total_score": [15, 25],
+      "default_word_limit": [200, 400],
+      "score_focus": "按「释义/观点 → 分析（作用/原因/关系/影响）→ 收束」分组；可选条理/字数规则",
+      "dimensions": [
+        { "dimension": "content", "group": "释义", "weight_percent": "20-30", "required": true, "note": "点明词句/观点的实质含义与语境义" },
+        { "dimension": "content", "group": "作用", "weight_percent": "20-35", "required": false, "note": "带来哪些变化/意义/成效" },
+        { "dimension": "content", "group": "原因", "weight_percent": "20-35", "required": false, "note": "为什么会这样/为什么能做到" },
+        { "dimension": "content", "group": "收束", "weight_percent": "5-15", "required": false, "note": "总结、启示或对策落脚" },
+        { "dimension": "structure", "group": "作答条理", "weight_percent": "0-10", "required": false, "note": "可选通用规则：分段/分条与字数" }
+      ],
+      "subtypes": [
+        {
+          "code": "analysis.phrase_understanding",
+          "label": "词句理解",
+          "definition": "谈谈对某个词、句子、比喻或某种说法的理解/含义/深意。",
+          "prompt_markers": ["谈谈对……的理解", "……的含义", "……的深意", "如何理解……"],
+          "score_focus": "表层义 + 语境深层义；释义准确后展开作用/原因，末尾落脚",
+          "common_mistakes": ["只翻译字面不分析", "缺释义直接分析", "分析无材料依据"]
+        },
+        {
+          "code": "analysis.evaluation",
+          "label": "评价评析",
+          "definition": "对某一观点、做法或现象作出评价、评析、回应或反驳。",
+          "prompt_markers": ["评析……", "谈谈对……的看法", "回应……观点", "反驳……"],
+          "score_focus": "立场/态度明确（支持/反对/辩证）+ 材料依据 + 边界条件或结论",
+          "common_mistakes": ["态度模棱两可", "只有评价没有论证", "脱离材料空谈道理"]
+        },
+        {
+          "code": "analysis.relationship",
+          "label": "关系辩证分析",
+          "definition": "分析两个或多个概念/做法之间的辩证关系（相辅相成、对立统一、相互促进等）。",
+          "prompt_markers": ["……与……的关系", "相辅相成", "辩证统一", "相互促进", "……与……的联系"],
+          "score_focus": "先定性关系，再分别说明各自作用，最后落到如何统筹",
+          "common_mistakes": ["只谈一边", "只贴关系标签无展开", "无落脚结论"]
+        },
+        {
+          "code": "analysis.insight",
+          "label": "启示借鉴分析",
+          "definition": "分析某做法/案例带来的启示、借鉴意义或推广价值。",
+          "prompt_markers": ["……带来的启示", "借鉴……", "……的意义", "获得哪些启发"],
+          "score_focus": "总括启示 + 分条具体（做法+意义）+ 联系本地/自身落实",
+          "common_mistakes": ["抄做法不提炼启示", "缺结合实际", "启示空泛无动作"]
+        },
+        {
+          "code": "analysis.reason",
+          "label": "原因机制分析",
+          "definition": "分析某个现象/结果发生的原因、机理或成因。",
+          "prompt_markers": ["分析……的原因", "为什么会……", "……的成因", "剖析……机理"],
+          "score_focus": "表层原因 + 深层原因（主体/制度/机制/观念/资源/技术），有层次与主次",
+          "common_mistakes": ["原因与结果混写", "只列现象", "缺少缺点或制度层分析"]
+        },
+        {
+          "code": "analysis.comparison",
+          "label": "比较分析",
+          "definition": "比较两种做法、观点或模式的差异优劣，并分析原因或启示。",
+          "prompt_markers": ["比较……", "……与……有何不同", "……的优劣", "两种模式对比"],
+          "score_focus": "统一比较维度 + 差异点 + 原因/优劣评价 + 结论",
+          "common_mistakes": ["分段罗列不比较", "无评价结论", "比较维度不统一"]
+        }
+      ]
+    },
+    {
+      "code": "measure",
+      "label": "提出对策",
+      "definition": "针对材料中的问题或某事项，提出具体、可行、有针对性的对策、建议或解决措施。",
+      "ability": "问题诊断、对策设计、可行性与针对性判断、主体协同意识",
+      "scoring_strategy": "assign",
+      "template_id": "TPL-MEASURE",
+      "default_total_score": [15, 25],
+      "default_word_limit": [250, 400],
+      "score_focus": "对策要点为得分主体；可选「针对性」（模板通用规则）与「作答语言」（分条+字数）",
+      "dimensions": [
+        { "dimension": "content", "group": "对策要点", "weight_percent": "75-90", "required": true, "note": "对策动作必须来自材料问题或事项要求，主体明确、具体可操作" },
+        { "dimension": "content", "group": "对策要点", "weight_percent": "0-12", "required": false, "note": "可选通用规则：针对性（逐条对应问题）" },
+        { "dimension": "language", "group": "作答语言", "weight_percent": "0-12", "required": false, "note": "可选通用规则：分条书写、语言规范、字数" }
+      ],
+      "subtypes": [
+        {
+          "code": "measure.problem_derived",
+          "label": "问题反推对策",
+          "definition": "针对材料暴露的问题、短板提出解决建议，问题与对策一一对应。",
+          "prompt_markers": ["针对……问题提出对策", "针对……问题", "针对上述问题", "就……问题提出解决建议", "针对……提出……对策"],
+          "score_focus": "问题识别准确 + 每条对策对应具体问题 + 动作可行",
+          "common_mistakes": ["对策与问题不对应", "只讲问题不给措施", "措施空泛口号化"]
+        },
+        {
+          "code": "measure.direct",
+          "label": "直接对策/方案",
+          "definition": "围绕某事项或工作任务直接提出具体对策、办法或解决思路。",
+          "prompt_markers": ["提出……的对策", "就……提出建议", "如何推进……", "……的解决措施"],
+          "score_focus": "动作具体、主体清楚、步骤可行、有操作性；按领域/主体分层更稳妥",
+          "common_mistakes": ["缺主体", "对策重复", "只写原则不写抓手"]
+        },
+        {
+          "code": "measure.suggestion",
+          "label": "建议倡议类",
+          "definition": "提出意见建议、改进建议或面向特定对象的倡议（不要求完整应用文格式时按对策题评）。",
+          "prompt_markers": ["提出建议", "给出改进意见", "倡议……"],
+          "score_focus": "建议分类清晰、对象明确、可执行；如题干明确要求「写一份建议书」则改归 execution.proposal_letter",
+          "common_mistakes": ["写成完整公文却无格式分安排", "建议对象错位", "缺少可行性"]
+        },
+        {
+          "code": "measure.multi_agent",
+          "label": "多主体协同对策",
+          "definition": "要求从政府、企业、社会、个人或多部门协同角度提出对策。",
+          "prompt_markers": ["从……主体角度", "多措并举", "政府、企业、社会协同", "各部门如何"],
+          "score_focus": "主体清晰不越界、各主体动作匹配、有协同或联动机制",
+          "common_mistakes": ["所有措施都推给政府", "主体与动作不匹配", "缺少协同关系"]
+        },
+        {
+          "code": "measure.experience_adapt",
+          "label": "经验借鉴本地化",
+          "definition": "借鉴其他地区/主体的成功经验，提出适用于本地/本单位的对策。",
+          "prompt_markers": ["借鉴……经验", "结合本地实际", "推广到……"],
+          "score_focus": "经验提炼 + 结合本地条件 + 适配调整（不照搬）",
+          "common_mistakes": ["照抄外地做法", "不结合本地条件", "无本地化具体动作"]
+        },
+        {
+          "code": "measure.long_short",
+          "label": "标本兼治/长短结合",
+          "definition": "要求兼顾近期急治与长效机制、治标与治本。",
+          "prompt_markers": ["当前与长远", "标本兼治", "长效机制", "短期应急与长期"],
+          "score_focus": "短期应急措施 + 长效机制并重，层次清晰；不能只写长期或只写短期",
+          "common_mistakes": ["长短混写无层次", "缺长效机制", "只写宣传口号"]
+        }
+      ]
+    },
+    {
+      "code": "execution",
+      "label": "贯彻执行（应用文）",
+      "definition": "按题干给定的身份、对象、目的与文种，撰写符合体例格式的应用文书，内容围绕材料与任务展开。",
+      "ability": "文种体例掌握、角色与对象意识、信息组织、格式规范、语言得体",
+      "scoring_strategy": "assign",
+      "template_id": "TPL-EXECUTION",
+      "default_total_score": [15, 30],
+      "default_word_limit": [300, 800],
+      "score_focus": "内容要点（约 75%–85%）+ 格式三项（标题观点/文种体例/语言字数，通常 6 分）；须先明确文种、身份、对象、目的",
+      "dimensions": [
+        { "dimension": "content", "group": "内容", "weight_percent": "70-85", "required": true, "note": "围绕目的与对象的内容要点，来自本题材料" },
+        { "dimension": "format", "group": "格式", "weight_percent": "15-30", "required": true, "note": "模板必选三项通用规则：标题观点、文种体例、语言字数" }
+      ],
+      "required_context": [
+        { "code": "doc_type", "label": "文种" },
+        { "code": "identity", "label": "身份/发文主体" },
+        { "code": "audience", "label": "收文对象" },
+        { "code": "purpose", "label": "写作目的" }
+      ],
+      "subtypes": [
+        {
+          "code": "execution.speech",
+          "label": "讲话/发言类",
+          "definition": "讲话稿、发言稿、演讲稿、动员讲话、致辞、交流发言、开幕词等。",
+          "prompt_markers": ["发表讲话", "……发言稿", "写一份……发言稿", "作……致辞", "在……上发言", "……演讲稿", "动员讲话"],
+          "score_focus": "标题+称谓+开场+主体要点+结尾号召；口吻符合身份场合；内容分条不编号（视文种）",
+          "common_mistakes": ["写成工作报告式", "缺称谓/开场/结束语", "身份口吻错位"]
+        },
+        {
+          "code": "execution.proposal_letter",
+          "label": "书信倡议类",
+          "definition": "公开信、倡议书、致……的一封信、建议书、慰问信、感谢信、回信等。",
+          "prompt_markers": ["写一封公开信", "……公开信", "……倡议书", "……的一封信", "给……写一封信", "……建议书", "……慰问信", "感谢信"],
+          "score_focus": "标题/称谓/正文（背景+分条倡议或建议+号召）/落款/日期；对象意识与说服力",
+          "common_mistakes": ["缺落款日期", "称谓与身份不符", "倡议无分条"]
+        },
+        {
+          "code": "execution.publicity",
+          "label": "宣传评论类",
+          "definition": "宣传稿、新闻稿、通讯、短评、时评、述评、报道、编者按、公众号推文、宣传手册等。",
+          "prompt_markers": ["写一篇短评", "……短评", "撰写新闻稿", "……新闻稿", "……宣传稿", "……报道", "……编者按", "……推文"],
+          "score_focus": "标题（观点型/新闻型）、导语或开篇观点、主体事实与观点、结尾升华；短评不得分条编号，新闻稿要素齐全",
+          "common_mistakes": ["标题无观点或中性化", "短评写成报告分条编号", "新闻稿缺要素或夹带主观抒情"]
+        },
+        {
+          "code": "execution.report",
+          "label": "调研报告/总结类",
+          "definition": "调研报告、调查报告、情况汇报、简报、信息专报、工作总结、经验材料等。",
+          "prompt_markers": ["撰写……调研报告", "……调研报告", "写一份……情况汇报", "……情况汇报", "……工作总结", "……简报", "……经验材料"],
+          "score_focus": "情况/做法/成效/问题/原因/建议结构完整；事实与数据充分、条理清晰、建议可行",
+          "common_mistakes": ["只有成绩没有问题", "缺建议或建议空泛", "写成散文"]
+        },
+        {
+          "code": "execution.plan",
+          "label": "方案计划类",
+          "definition": "工作方案、实施方案、活动方案、项目计划、策划书、整改方案等。",
+          "prompt_markers": ["拟定……工作方案", "写一份……实施方案", "……实施方案", "……活动方案", "……整改方案", "……策划书"],
+          "score_focus": "目标/任务/措施/步骤/分工/时限/保障齐全；有责任主体与时间节点",
+          "common_mistakes": ["缺分工与时间节点", "措施不具体", "目标与措施不匹配"]
+        },
+        {
+          "code": "execution.notice",
+          "label": "公文知照类",
+          "definition": "通知、通报、公告、通告、决定、命令、函、报告、请示、批复、纪要等法定公文。",
+          "prompt_markers": ["拟写……通知", "……通知", "……通报", "……公告", "……通告", "……请示", "……批复", "……决定"],
+          "score_focus": "标题（发文机关+事由+文种）、主送机关、正文（依据/事项/要求）、落款日期齐全；语体庄重规范",
+          "common_mistakes": ["缺主送机关/落款", "标题文种不规范", "口语化"]
+        },
+        {
+          "code": "execution.reply",
+          "label": "回复答复类",
+          "definition": "信访答复、网民留言回复、咨询答复、处理情况说明、回复函等。",
+          "prompt_markers": ["回复网民留言", "……网民留言回复", "……信访答复", "写一份……答复", "……情况说明"],
+          "score_focus": "称谓+回应关切+事实与处理措施+后续承诺；态度真诚、针对问题不回避",
+          "common_mistakes": ["回避问题", "语气生硬", "只讲原则不答具体"]
+        },
+        {
+          "code": "execution.script",
+          "label": "解说/主持/提纲类",
+          "definition": "讲解词、解说词、主持词、直播稿、发言提纲、调研提纲、宣传标语/广告语等。",
+          "prompt_markers": ["写一篇……讲解词", "……解说词", "……主持词", "……发言提纲", "……宣传标语"],
+          "score_focus": "场景与对象感、口语化适听、信息点齐全、顺序合理；提纲按「要点+分条」即可",
+          "common_mistakes": ["书面语堆砌不适合口播", "缺对象称呼", "提纲写成成文"]
+        },
+        {
+          "code": "execution.brief_write",
+          "label": "短小应用文/微写作",
+          "definition": "导读、推荐语、颁奖词、留言、短信、启事、招募令、海报文案等短小文体。",
+          "prompt_markers": ["写一段……推荐语", "……颁奖词", "写一则……启事", "……招募令", "……留言"],
+          "score_focus": "短小精炼、要点命中、场景得体、字数严格控制；内容要点仍是主要得分",
+          "common_mistakes": ["超字数", "场景或对象错位", "堆砌辞藻无实质要点"]
+        }
+      ]
+    },
+    {
+      "code": "essay",
+      "label": "文章写作",
+      "definition": "依据题目与材料，自选角度或按命题撰写一篇议论文/评论文章（大作文），围绕立意展开论证。",
+      "ability": "立意选题、论点提炼、论证分析、谋篇布局、语言表达与价值站位",
+      "scoring_strategy": "tiered",
+      "template_id": "TPL-ESSAY",
+      "default_total_score": [35, 50],
+      "default_word_limit": [1000, 1200],
+      "score_focus": "先定档再档内浮动；立意决定档次，内容论证、结构、语言、卷面共同评档；不按采分点累加（本版模板未实现自动评分）",
+      "dimensions": [
+        { "dimension": "essay_intent", "group": "立意", "weight_percent": "25-30", "required": true, "note": "观点/立意准确、扣题、有总论点" },
+        { "dimension": "essay_argument", "group": "论证", "weight_percent": "30-35", "required": true, "note": "论据充实、论证充分、联系实际" },
+        { "dimension": "essay_structure", "group": "结构", "weight_percent": "15-20", "required": true, "note": "结构完整、层次清晰、首尾呼应" },
+        { "dimension": "essay_language", "group": "语言", "weight_percent": "15-20", "required": true, "note": "语言流畅、规范、有文采/感染力" },
+        { "dimension": "essay_roll", "group": "卷面", "weight_percent": "5-10", "required": true, "note": "书写工整、字数达标、标题格式规范、错别字少" }
+      ],
+      "subtypes": [
+        {
+          "code": "essay.proposition",
+          "label": "命题作文",
+          "definition": "给定固定标题（或补全标题），必须按标题立意写作。",
+          "prompt_markers": ["以……为题", "题目已给出", "题为……"],
+          "score_focus": "紧扣固定标题关键词，不偏题不改题；标题照抄规范",
+          "common_mistakes": ["另起标题", "只抓半个标题", "标题关键词未贯穿全文"]
+        },
+        {
+          "code": "essay.topic",
+          "label": "话题作文",
+          "definition": "给定话题或主题范围，自拟标题写作。",
+          "prompt_markers": ["以……为话题", "围绕……自拟题目", "自选角度自拟标题"],
+          "score_focus": "话题范围不越界、标题自拟体现中心论点、立意集中",
+          "common_mistakes": ["跑出话题范围", "标题大而空", "多中心"]
+        },
+        {
+          "code": "essay.material",
+          "label": "材料作文",
+          "definition": "依据给定材料或结合全篇材料，自选角度立意写作。",
+          "prompt_markers": ["结合给定资料", "根据材料", "从材料出发", "联系实际"],
+          "score_focus": "从材料提取主题与关系，不照抄材料、不脱离材料；用材料但不依赖材料",
+          "common_mistakes": ["大段照抄材料", "完全脱离材料", "立意与材料主旨无关"]
+        },
+        {
+          "code": "essay.commentary",
+          "label": "评论文章",
+          "definition": "就某一现象、观点或事件写评论（时评、评论文），观点鲜明、有现实针对性。",
+          "prompt_markers": ["写一篇评论", "时评", "评析……现象", "谈……的看法"],
+          "score_focus": "观点鲜明、切中现实、论证有力、有建设性落脚",
+          "common_mistakes": ["观点模糊", "只叙不议", "缺现实联系"]
+        },
+        {
+          "code": "essay.policy",
+          "label": "策论文",
+          "definition": "以对策论证为主的文章，围绕问题提出并论证解决之策。",
+          "prompt_markers": ["以……之策", "如何解决……", "提出对策并论证"],
+          "score_focus": "问题导向、分论点对策化、措施具体且论证充分、对策与立意一致",
+          "common_mistakes": ["只堆对策不论证", "对策与立意脱节", "对策空泛"]
+        },
+        {
+          "code": "essay.argumentative",
+          "label": "政论文/议论文",
+          "definition": "以理论分析、意义阐述、关系论证为主的文章，重视站位与论证深度。",
+          "prompt_markers": ["以……助力", "以……推进", "论述……的意义", "以……为帆"],
+          "score_focus": "立意站位准确、论点层次递进、论证有理论或政策依据、有高度与落地",
+          "common_mistakes": ["口号堆砌无论证", "站位偏差", "只谈意义无具体支撑"]
+        }
+      ]
+    }
+  ],
+  "rubric_categories": {
+    "dimensions": [
+      {
+        "code": "content",
+        "label": "内容要点",
+        "applies_to": ["summary", "analysis", "measure", "execution"],
+        "definition": "逐题从给定资料提炼的得分要点（分值主体）；按「必答点/可选加分点」组织，判据必须是可检验条件。",
+        "layer": "content",
+        "groups": ["内容要点", "内容", "释义", "作用", "原因", "收束", "对策要点"],
+        "evidence_types": ["keyword", "data", "subject_action", "causal", "relation", "fact_case", "measure"],
+        "criterion_pattern": "出现「关键词/数据/主体+动作」且至少含……（具体条件）即得分",
+        "negative_pattern": "只写「……空泛词」而未出现……不给分",
+        "tag_notes": "必答点或可选加分点二选一；同一 code 内互斥"
+      },
+      {
+        "code": "structure",
+        "label": "结构与条理",
+        "applies_to": ["summary", "analysis", "measure", "execution", "essay"],
+        "definition": "总括句、分条、分段、层次、首尾呼应、逻辑顺序等组织维度。",
+        "layer": "generic",
+        "groups": ["结构与条理", "作答条理"],
+        "evidence_types": ["structure_element"],
+        "criterion_pattern": "全文有总括句，分条清晰（出现「一是/二是」或「1./2.」等序号），且字数在……之间",
+        "negative_pattern": "无总括句直接罗列，或未分条，或字数明显偏离……区间",
+        "tag_notes": "结构清晰/条理/分条"
+      },
+      {
+        "code": "format",
+        "label": "格式规范",
+        "applies_to": ["execution"],
+        "definition": "应用文的文种体例与格式要素：标题及观点、称谓/主送、正文结构、落款、日期等；由题型模板通用规则承担。",
+        "layer": "generic",
+        "groups": ["格式"],
+        "evidence_types": ["format_element", "language_mark"],
+        "criterion_pattern": "必须有标题且标题本身即观点；必须符合{{doc_type}}体例：……；不得分条编号",
+        "negative_pattern": "标题中性化；写成「一、二、三、四」工作报告式；无开篇观点",
+        "tag_notes": "标题观点/文种体例/语言字数"
+      },
+      {
+        "code": "language",
+        "label": "语言表达",
+        "applies_to": ["measure", "execution", "essay"],
+        "definition": "用词准确、语言规范、口吻得体、表达简练、符合文种风格；含字数约束（常并入通用规则判据）。",
+        "layer": "generic",
+        "groups": ["作答语言", "格式"],
+        "evidence_types": ["language_mark", "length_mark"],
+        "criterion_pattern": "分条书写、语言规范/凝练且有评论味道，且字数不超过/在……字之间",
+        "negative_pattern": "不分条，或明显超出……字，或口语/书面语不当",
+        "tag_notes": "语言/字数/分条"
+      },
+      {
+        "code": "length",
+        "label": "字数与作答规范",
+        "applies_to": ["summary", "analysis", "measure", "execution"],
+        "definition": "字数区间、分点作答、卷面与书写等硬性规范；多数并入结构/格式/语言通用规则，不单列得分点。",
+        "layer": "generic",
+        "groups": [],
+        "evidence_types": ["length_mark", "structure_element"],
+        "criterion_pattern": "字数在{{word_min}}—{{word_max}}字之间/不超过{{word_limit}}字",
+        "negative_pattern": "字数明显不足或超出/未分条",
+        "tag_notes": "不单独建组；避免同一字数条件重复扣分"
+      },
+      {
+        "code": "essay_intent",
+        "label": "立意与观点",
+        "applies_to": ["essay"],
+        "definition": "文章的中心论点、立意准确性与政治站位；决定档次的首要因素。",
+        "layer": "tiered",
+        "groups": ["立意"],
+        "evidence_types": ["viewpoint", "relation"],
+        "criterion_pattern": "一类文：立意深刻、观点鲜明、紧扣题意；偏题/跑题直接入四类",
+        "negative_pattern": "立意偏离题意、观点模糊、中心不明确",
+        "tag_notes": "观点明确/立意准确"
+      },
+      {
+        "code": "essay_argument",
+        "label": "内容与论证",
+        "applies_to": ["essay"],
+        "definition": "论据是否充实典型、论证是否充分有逻辑、是否联系实际。",
+        "layer": "tiered",
+        "groups": ["论证"],
+        "evidence_types": ["fact_case", "data", "causal"],
+        "criterion_pattern": "论据典型、论证有力、有分析有例证、联系实际",
+        "negative_pattern": "堆砌例子无分析、论据陈旧、空喊口号",
+        "tag_notes": "论证充分/论据充分"
+      },
+      {
+        "code": "essay_structure",
+        "label": "结构与条理",
+        "applies_to": ["essay"],
+        "definition": "总分结构、层次清晰、段落均衡、首尾呼应。",
+        "layer": "tiered",
+        "groups": ["结构"],
+        "evidence_types": ["structure_element"],
+        "criterion_pattern": "结构完整、层次分明、逻辑顺畅、首尾呼应",
+        "negative_pattern": "结构残缺、段落杂乱、无结尾",
+        "tag_notes": "结构清晰"
+      },
+      {
+        "code": "essay_language",
+        "label": "语言表达",
+        "applies_to": ["essay"],
+        "definition": "语言流畅、规范、凝练，有文采与感染力，符合政论/评论语体。",
+        "layer": "tiered",
+        "groups": ["语言"],
+        "evidence_types": ["language_mark"],
+        "criterion_pattern": "语言流畅、表达准确、有文采，无病句",
+        "negative_pattern": "语病较多、语言口语化或空洞",
+        "tag_notes": "语言/用语得体"
+      },
+      {
+        "code": "essay_roll",
+        "label": "卷面与硬性规范",
+        "applies_to": ["essay"],
+        "definition": "书写工整、字数达标、标题格式、错别字与标点等硬性项；可触发扣分或降档。",
+        "layer": "tiered",
+        "groups": ["卷面"],
+        "evidence_types": ["format_element", "length_mark"],
+        "criterion_pattern": "书写工整、字数达标、有标题、错别字少",
+        "negative_pattern": "字数不足、无标题、错别字多、卷面潦草",
+        "tag_notes": "卷面整洁/字数"
+      }
+    ],
+    "rule_kinds": [
+      { "code": "required_point", "label": "必答内容要点", "description": "内容层必得点，缺失即少得分；code 前缀 K，tag 必答点。", "layer": "content", "default_weighted": true },
+      { "code": "bonus_point", "label": "可选加分要点", "description": "内容层可选/加分点，答到加分；code 前缀 K，tag 可选加分点。", "layer": "content", "default_weighted": false },
+      { "code": "generic_rule", "label": "通用维度规则", "description": "由题型模板展开的结构/格式/语言/字数/针对性规则；code 前缀 S/F/L/T/P。", "layer": "generic", "default_weighted": false },
+      { "code": "tier_anchor", "label": "作文档位锚点", "description": "作文分档描述（立意/论证/结构/语言/卷面），先定档再浮动。", "layer": "tiered", "default_weighted": false },
+      { "code": "deduction", "label": "扣分项", "description": "硬性扣分或降档（偏题、字数不足、无标题、错别字、套作）；deduct 模型预留，不自动扣。", "layer": "penalty", "default_weighted": false }
+    ],
+    "scoring_models": [
+      { "code": "assign", "label": "按点给分（采点累加）", "implemented": true, "status_values": ["appeared", "not_appeared", "uncertain"], "note": "每条规则独立取证，命中得分；分值必须闭合到题目满分。" },
+      { "code": "tiered", "label": "分档给分（先定档后浮动）", "implemented": false, "status_values": ["一类文", "二类文", "三类文", "四类文"], "note": "文章写作专用；本版只登记档位结构，不可实例化、不可自动评分。" },
+      { "code": "deduct", "label": "扣分制", "implemented": false, "status_values": [], "note": "预留端口：只登记，不自动执行扣分。" }
+    ],
+    "evidence_types": [
+      { "code": "keyword", "label": "关键词/核心概念", "example": "出现「打包办」「一件事」等" },
+      { "code": "data", "label": "数据/数量/时间", "example": "出现「8 项 49 份」「30 天」「23 项」等" },
+      { "code": "subject_action", "label": "主体+动作", "example": "出现「F 市」「主动提醒」「上门办理」等主体动作" },
+      { "code": "causal", "label": "因果/逻辑关系", "example": "因……导致…… / 既……又…… / 虽然……但是……" },
+      { "code": "relation", "label": "关系表述", "example": "相辅相成、辩证统一、相互促进" },
+      { "code": "fact_case", "label": "事实/案例", "example": "引用材料中的具体事件、人物或案例" },
+      { "code": "measure", "label": "对策动作", "example": "建立……机制、开展……、完善……" },
+      { "code": "format_element", "label": "格式要件", "example": "标题/称谓/主送机关/落款/日期/文种" },
+      { "code": "structure_element", "label": "结构要件", "example": "总括句/序号分条/分段/首尾呼应" },
+      { "code": "language_mark", "label": "语言特征", "example": "评论口吻、凝练、得体、无病句" },
+      { "code": "length_mark", "label": "字数区间", "example": "在 220—245 字之间 / 不超过 250 字" },
+      { "code": "viewpoint", "label": "观点/立场", "example": "明确表示支持/反对/辩证看待" }
+    ],
+    "group_mapping": {
+      "内容要点": { "dimension": "content", "layer": "content", "owner": "summary" },
+      "内容": { "dimension": "content", "layer": "content", "owner": "execution" },
+      "释义": { "dimension": "content", "layer": "content", "owner": "analysis" },
+      "作用": { "dimension": "content", "layer": "content", "owner": "analysis" },
+      "原因": { "dimension": "content", "layer": "content", "owner": "analysis" },
+      "收束": { "dimension": "content", "layer": "content", "owner": "analysis" },
+      "对策要点": { "dimension": "content", "layer": "content", "owner": "measure" },
+      "结构与条理": { "dimension": "structure", "layer": "generic", "owner": "summary" },
+      "作答条理": { "dimension": "structure", "layer": "generic", "owner": "analysis" },
+      "作答语言": { "dimension": "language", "layer": "generic", "owner": "measure" },
+      "格式": { "dimension": "format", "layer": "generic", "owner": "execution" }
+    },
+    "controlled_tags": {
+      "point_nature": ["必答点", "可选加分点"],
+      "scoring_style": ["采点制", "整体印象制"],
+      "question_family": ["概括类", "对策类"],
+      "dimension_tags": ["结构清晰", "条理", "分条", "字数", "标题观点", "文种体例", "语言字数", "语言", "格式", "用语得体", "针对性", "卷面整洁"],
+      "exclusive_pairs": [["必答点", "可选加分点"], ["采点制", "整体印象制"], ["概括类", "对策类"]]
+    },
+    "essay_tiers": [
+      { "name": "一类文", "min_score": 33, "max_score": 40, "description": "立意深刻、观点鲜明，论据充实、论证有力，结构完整有层次，语言流畅有文采，卷面整洁。" },
+      { "name": "二类文", "min_score": 25, "max_score": 32, "description": "立意准确、观点明确，论据较充实、论证较充分，结构完整，语言通顺。" },
+      { "name": "三类文", "min_score": 17, "max_score": 24, "description": "立意基本准确但不够鲜明，论证一般、论据较陈旧，结构基本完整，语言较平实。" },
+      { "name": "四类文", "min_score": 0, "max_score": 16, "description": "偏题跑题、观点模糊或错误，论证乏力，结构残缺，语言不通顺或字数严重不足。" }
+    ]
+  },
+  "crosswalk": {
+    "template_to_question_type": {
+      "TPL-SUMMARY": "summary",
+      "TPL-ANALYSIS": "analysis",
+      "TPL-MEASURE": "measure",
+      "TPL-EXECUTION": "execution",
+      "TPL-ESSAY": "essay"
+    },
+    "example_question_profiles": [
+      {
+        "example": "2024 山东 A 卷 Q1：根据给定资料 1，概括 F 市实现「能办」到「方便办」「高效办」的主要做法（15 分，220—245 字）",
+        "question_type": "summary",
+        "subtype": "summary.single_element",
+        "template_id": "TPL-SUMMARY",
+        "score_focus": "内容要点 5 条合计 14 分 + 结构与条理 1 分（总括句/分条/字数），分组：内容要点、结构与条理"
+      },
+      {
+        "example": "2024 山东 A 卷 Q2：谈谈对「点燃了乡村文化振兴的星火」的理解（20 分）",
+        "question_type": "analysis",
+        "subtype": "analysis.phrase_understanding",
+        "template_id": "TPL-ANALYSIS",
+        "score_focus": "分组：释义（1 条）/ 作用 / 原因 / 收束；可选条理规则不启用"
+      },
+      {
+        "example": "2024 山东 A 卷 Q3：为报道配写一篇短评（25 分，360—400 字）",
+        "question_type": "execution",
+        "subtype": "execution.publicity",
+        "template_id": "TPL-EXECUTION",
+        "score_focus": "格式三项 6 分（标题观点/短评体例/语言字数）+ 内容要点 19 分（分组：格式、内容）"
+      },
+      {
+        "example": "国考/省考大作文：以「……之帆」为题，写一篇文章（40 分，1000—1200 字）",
+        "question_type": "essay",
+        "subtype": "essay.proposition",
+        "template_id": "TPL-ESSAY",
+        "score_focus": "档位制：一类文 33—40 / 二类文 25—32 / 三类文 17—24 / 四类文 0—16；按立意、论证、结构、语言、卷面评档"
+      }
+    ]
+  }
+}
