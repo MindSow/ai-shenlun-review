@@ -52,6 +52,23 @@ pnpm run dev       # 本地 Vite（仅前端；正式预览走平台的云端开
 
 > 说明：本地 `dev` 仅用于纯前端调试；接口依赖平台注入的 `sesapp.js`（员工登录）、`cloudbase-config.json`、`cloudbase-release.json`，这些文件由平台提供，**不要提交到仓库**。
 
+## GitHub Actions：自动校验并产出可上传的干净源码包
+
+平台目前没有「填 GitHub 链接直接构建」的能力，因此本仓库用 GitHub Actions 在云端完成测试、构建与打包，产出的 ZIP 可直接导入任意企业的云应用创作空间。
+
+触发方式：
+
+- 推送版本 tag（如 `git tag v0.1.127 && git push origin v0.1.127`）：自动跑 `pnpm install --frozen-lockfile --prod=false` → `pnpm test`（425 条）→ `pnpm run build` → 按平台打包规则校验文件数（≤512）、解压总量（≤4 MiB）、ZIP（≤12 MiB）、扩展名白名单、禁止隐藏路径/`node_modules`/`dist`/平台注入文件 → 用 `git archive` 产出 **`ai-shenlun-review-deploy.zip`**（根目录直接是 `package.json`，不含 `.github`、`.gitignore`、`.gitattributes`、`node_modules`、`dist`、密钥）→ 上传 artifact 并附加到同名 GitHub Release。
+- 在 Actions 页面手动 `workflow_dispatch` 运行（只出 artifact，不建 Release）。
+
+获取并导入到新企业：
+
+1. 打开仓库 **Releases** 页面，下载对应 tag 的 `ai-shenlun-review-deploy.zip`（或在 Actions 运行详情页下载 `ai-shenlun-review-source` artifact）。
+2. 在目标企业的应用创作空间新建同类型云应用，把该 ZIP 作为源码导入/上传。
+3. 走平台的云端构建与开发环境部署，然后按下一节完成管理员与模型 API 初始化。
+
+> 说明：`.github/`、`.gitignore`、`.gitattributes` 仅存在于 GitHub 仓库，通过 `.gitattributes` 的 `export-ignore` 保证不会进入源码包，也不需要放进平台工作区。
+
 ## 目录结构
 
 ```
