@@ -1,0 +1,89 @@
+# AI 申论批改
+
+申论智能批改工作台：AI 取证初批 + 老师逐条终审 + 能力诊断/批改分析报告 + AI 个性化报告，面向管理员、老师与学员三种角色。
+
+## 技术栈
+
+- 前端：Vite 5 + React 18 + Ant Design 5（`antd`、`@ant-design/icons`），单页 hash 路由
+- 后端：CloudBase 云函数（Node.js 20.19，CommonJS）
+  - `functions/api`（Event 函数）：业务接口、AI 调用、权限校验、审计
+  - `functions/student-api`（HTTP 函数，路径 `/mcp`）：学员自建登录与学员端接口
+- 数据：CloudBase PostgreSQL（`app.rdb()`），每表 `id | owner_id | data jsonb | created_at | updated_at`，强制 RLS
+- 存储：`submission_images` 存储桶（学员作答图片）
+
+## 核心口径
+
+- AI 初批只按采分点作答取证（命中 / 部分命中 / 未命中 + 证据摘句），**不产出分数**；分数由后端按冻结的采分点版本机械累加。
+- AI 初批快照只读，不可被覆盖；老师终审后以老师终审结果为最终成绩。
+- 采分点版本冻结：已发布作业与已提交记录按当时快照计分。
+- 模型 API 由管理员在「应用设置」中录入并绑定应用（默认 DeepSeek 兼容接口）：
+  - `ai_grade`：AI 初批（取证）
+  - `paper_authoring`：AI 整理 / 清洗（试卷与采分点）
+  - `ai_report`：AI 个性化报告（老师终审后生成文字点评）
+  - `ocr_vision`：云端 OCR 方案B（视觉模型）；方案A 为云函数内置 Tesseract（无需模型）
+- 旧版「AI 密钥 / OCR 设置」配置已移除，首次访问应用设置会自动清理旧数据。
+- 接口密钥只保存在服务端（`app_config` 系统行或环境变量），前端只显示掩码。
+
+## 主要页面
+
+| 路由 | 角色 | 说明 |
+| --- | --- | --- |
+| `#/admin/classes` | 管理员 | 班级管理、登记学员 |
+| `#/admin/assignments` | 管理员 | 试卷库、试卷详情、手动录入/AI 整理题目与赋分要点 |
+| `#/admin/rubrics` | 管理员 | 采分点库（模板 + 逐题冻结采分点） |
+| `#/ai-grade` | 管理员 / 老师 | AI 初批、批改结果报告、AI 个性化报告 |
+| `#/teacher/queue`、`#/teacher/review/:id` | 老师 / 管理员 | 待审核队列、审核工作台（老师终审） |
+| `#/report/:id` | 全部角色 | 批改报告（逐条规则、AI 初批 vs 老师终审差异） |
+| `#/admin/stats` | 管理员 | 数据统计 |
+| `#/admin/ops` | 管理员 | 运行状态（只读健康自检） |
+| `#/admin/reports` | 管理员 | 报告管理（基于老师终审结果生成 AI 个性化报告、查看/重新生成/删除） |
+| `#/admin/settings` | 管理员 | 应用设置（模型 API 管理 + 应用绑定 + OCR 模式） |
+
+侧边导航支持拖拽排序（顺序保存在浏览器本地，可按角色重置）。
+
+## 本地开发与校验
+
+```bash
+pnpm install --frozen-lockfile
+pnpm test          # 425 条 Node 测试（scripts/rubric/__tests__）
+pnpm run build     # 产物输出 dist/
+pnpm run dev       # 本地 Vite（仅前端；正式预览走平台的云端开发环境）
+```
+
+> 说明：本地 `dev` 仅用于纯前端调试；接口依赖平台注入的 `sesapp.js`（员工登录）、`cloudbase-config.json`、`cloudbase-release.json`，这些文件由平台提供，**不要提交到仓库**。
+
+## 目录结构
+
+```
+cloudbase.app.json       集合与存储桶声明（首次部署自动建表 / 建桶）
+cloudbaserc.json         云应用与云函数构建声明
+functions/api/           Event 云函数：业务接口 + AI / OCR / 模型注册表
+functions/student-api/   HTTP 云函数：学员登录与学员端接口（/mcp）
+scripts/rubric/          采分点导入工具、模板校验、Node 测试
+src/pages/               管理员 / 老师 / 学员页面
+src/components/          通用组件（外壳、报告面板、批注层等）
+src/lib/                 前端纯逻辑（报告、模型调用、导航顺序等）
+```
+
+数据集合（17 个）：`papers`、`questions`、`rubrics`、`assignments`、`submissions`、`submission_pages`、`submission_events`、`reviews`、`classes`、`class_members`、`teacher_scopes`、`students`、`users`、`audit_logs`、`ai_usage`、`app_config`、`ai_reports`。
+
+## 在新企业环境部署
+
+1. 在目标企业的应用创作平台新建同类型云应用，导入本仓库根目录源码（ZIP 根目录直接包含 `package.json`、`pnpm-lock.yaml`、`cloudbase.app.json`、`cloudbaserc.json`、`index.html`、`src/`、`functions/`；排除 `.git`、`.gitignore`、`node_modules`、`dist`）。
+2. 由平台云端执行 `pnpm install --frozen-lockfile` 与 `pnpm run build` 并部署开发环境；首次部署按 `cloudbase.app.json` 自动创建 17 个集合和 `submission_images` 存储桶。
+3. 部署完成后初始化：
+   - 打开「身份与角色」页，将当前账号设为管理员（系统无管理员时开放初始化）；
+   - 进入「应用设置」，录入模型 API（接口地址、API Key，按服务商选择并勾选要用的模型），绑定 `ai_grade`、`paper_authoring`、`ai_report`（`ai_report` 未单独绑定时自动回退到前两者），需要视觉 OCR 时再绑定 `ocr_vision`；
+   - 新建班级、登记学员、创建试卷并录入题目与采分点、发布作业。
+4. 数据与密钥不随源码迁移：目标企业为全新空库，需要单独初始化。
+
+## 环境变量（可选兜底）
+
+云函数支持通过环境变量兜底（未在模型注册表绑定时）：
+
+| 变量 | 用途 |
+| --- | --- |
+| `DEEPSEEK_API_KEY` | 文本模型兜底（`ai_grade` / `paper_authoring` / `ai_report`） |
+| `OCR_VISION_ENDPOINT` / `OCR_VISION_MODEL` / `OCR_VISION_API_KEY` | 视觉 OCR 兜底 |
+
+密钥请只配置在平台环境变量或应用设置中，不要写入源码。
