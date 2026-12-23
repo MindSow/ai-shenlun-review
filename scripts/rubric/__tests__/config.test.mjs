@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const configLib = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'config.js'))
+const configLib = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'shared', 'backend', 'config.js'))
 
 const { maskApiKey, validateApiKeyShape, SYSTEM_OWNER_ID } = configLib
 

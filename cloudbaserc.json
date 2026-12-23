@@ -24,7 +24,7 @@
       "path": "/mcp",
       "runtime": "Nodejs20.19",
       "installDependency": true,
-      "timeout": 20,
+      "timeout": 60,
       "memorySize": 256
     }
   ]

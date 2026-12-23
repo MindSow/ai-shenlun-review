@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const APP = readFileSync(path.join(ROOT, 'src', 'App.jsx'), 'utf8')
-const API = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8')
+const API = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'submission.js'), 'utf8')
 const REPORT_VIEW = readFileSync(path.join(ROOT, 'src', 'pages', 'ReportView.jsx'), 'utf8')
 
 /**

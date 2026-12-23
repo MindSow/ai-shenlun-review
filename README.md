@@ -45,10 +45,25 @@
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm test          # 425 条 Node 测试（scripts/rubric/__tests__）
+pnpm test          # 472 条 Node 测试（scripts/rubric/__tests__，完整仓库自带）
 pnpm run build     # 产物输出 dist/
 pnpm run dev       # 本地 Vite（仅前端；正式预览走平台的云端开发环境）
 ```
+
+### 云端源码包体积策略（测试/文档与运行时分离）
+
+平台按「上传的工作区/解压后源码总量 ≤ 4 MiB」限制，而本仓库的测试（约 665KB）、样例、规划/设计文档（`docs/`）与 `HANDOFF.md` 不属于运行时。因此：
+
+- **Git 完整仓库**（本仓库）：包含全部运行时代码 + `scripts/rubric/__tests__` + `scripts/rubric/samples` + `docs/` + `HANDOFF.md`；测试在这里跑。
+- **云端工作区 / 源码包**：只含运行时文件。用同步脚本生成或裁剪：
+
+```bash
+node scripts/sync-git.mjs stage --src . --dest ../cloud-stage   # 生成纯运行时目录（CI/上传用）
+node scripts/sync-git.mjs pull  --repo <本仓库克隆> --workspace <云端工作区>  # 把运行时同步进云端工作区并删除其中的测试/文档
+node scripts/sync-git.mjs push  --workspace <云端工作区> --repo <本仓库克隆>  # 云端工作区改动回写到完整仓库（保留测试/文档）
+```
+
+GitHub Actions 的 `build-source-zip` 工作流即按此执行：先在本仓库跑 `pnpm test`（全部测试）→ 构建 → `stage` 出纯运行时目录 → 校验并打成 `ai-shenlun-review-deploy.zip`（不含测试/文档，体积远低于 4 MiB）。
 
 > 说明：本地 `dev` 仅用于纯前端调试；接口依赖平台注入的 `sesapp.js`（员工登录）、`cloudbase-config.json`、`cloudbase-release.json`，这些文件由平台提供，**不要提交到仓库**。
 

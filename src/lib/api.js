@@ -197,7 +197,8 @@ async function callHttp(action, payload, timeoutMs) {
     response = await withTimeout(
       fetch(STUDENT_HTTP_PATH, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        // 明确只接受 JSON：避免网关内容协商返回 406 Not Acceptable（非 JSON 无法解析）
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
         body: JSON.stringify(body),
         cache: 'no-store'
       }),
@@ -400,6 +401,12 @@ export const finalizeDraftQuestion = (questionId, payload = {}) =>
   callRaw('question.finalize', Object.assign({}, payload, { question_id: questionId }))
 export const listSubmissions = (payload) => callRaw('submission.list', payload)
 export const getSubmission = (submissionId) => callRaw('submission.get', { submission_id: submissionId })
+/**
+ * 读取单页作答图片（data URL）。作答列表接口只返回页面元数据与 has_image，
+ * 不携带 base64 图片本体，避免整卷多页/切分重复页把响应撑超网关限制；前端按页懒加载。
+ */
+export const getPageImage = (pageId) =>
+  callRaw('page.image', { page_id: pageId || '' }, { timeoutMs: 40000 })
 export const createSubmission = (assignmentId, answerText) =>
   callRaw('submission.create', {
     assignment_id: assignmentId,
@@ -438,6 +445,91 @@ export const reviseSubmission = (submissionId, reason) =>
     submission_id: submissionId,
     reason: reason || ''
   })
+/* ------------------------------------------------------------------ */
+/* 整卷提交（整份上传 → 按题切分 → 逐题 OCR / 整卷批阅 → 整卷报告）        */
+/* ------------------------------------------------------------------ */
+
+/** 学员读取整卷提交视图（草稿父提交 + 已切分子提交 + 各题图片与状态） */
+export const getPaperSubmissionView = (paperId, options) =>
+  callRaw(
+    'paper.submission.view',
+    Object.assign(
+      { paper_id: paperId || '' },
+      options && options.paper_submission_id
+        ? { paper_submission_id: options.paper_submission_id }
+        : {}
+    )
+  )
+/** 学员创建/复用整卷提交草稿（同一试卷已有草稿则直接返回原草稿） */
+export const createPaperSubmission = (paperId) =>
+  callRaw('paper.submission.create', { paper_id: paperId || '' })
+/** 学员上传一页整卷作答图片（上传时尚未切分到题目） */
+export const addPaperSubmissionPage = (paperSubmissionId, page = {}) =>
+  callRaw(
+    'paper.submission.page.add',
+    {
+      paper_submission_id: paperSubmissionId || '',
+      upload_id: page.upload_id || '',
+      name: page.name || '',
+      image_data: page.image_data || '',
+      width: page.width || 0,
+      height: page.height || 0
+    },
+    { timeoutMs: 40000 }
+  )
+/** 学员修改整卷原图（旋转矫正 / 裁剪去水印）；图片变化后旧切分会重置，需重新保存切分 */
+export const updatePaperSubmissionPage = (pageId, page = {}) =>
+  callRaw(
+    'paper.submission.page.update',
+    {
+      page_id: pageId || '',
+      image_data: page.image_data || '',
+      width: page.width || 0,
+      height: page.height || 0
+    },
+    { timeoutMs: 40000 }
+  )
+/** 学员删除一页整卷原图（仅草稿；删除后重置切分并重排剩余页序） */
+export const removePaperSubmissionPage = (pageId) =>
+  callRaw('paper.submission.page.remove', { page_id: pageId || '' }, { timeoutMs: 20000 })
+/** 学员按题目切分整卷图片：一张图可归属多题（按题裁切），多张图可归属同一题（按上传顺序拼接） */
+export const splitPaperSubmission = (paperSubmissionId, splits = []) =>
+  callRaw(
+    'paper.submission.split',
+    {
+      paper_submission_id: paperSubmissionId || '',
+      splits: Array.isArray(splits) ? splits : []
+    },
+    // 切分前可能调用视觉模型判断图片方向并转正多页，留足时间
+    { timeoutMs: 58000 }
+  )
+/**
+ * 学员整卷逐页自动预处理（每次一页）：判断方向/转正 + 视觉模型识别该页所属题目与裁切区域。
+ * 拆成逐页调用避免一次请求内连续等待多次模型响应超过网关/函数超时（HTTP 524）。
+ */
+export const autoProcessPaperPage = (paperSubmissionId, pageId) =>
+  callRaw(
+    'paper.submission.autoPage',
+    {
+      paper_submission_id: paperSubmissionId || '',
+      page_id: pageId || ''
+    },
+    { timeoutMs: 25000 }
+  )
+/** 学员提交整卷：父提交与逐题切分子提交一起进入待初批（提交接口不再调用视觉模型，快速完成） */
+export const submitPaperSubmission = (paperSubmissionId, reason) =>
+  callRaw(
+    'paper.submission.submit',
+    {
+      paper_submission_id: paperSubmissionId || '',
+      reason: reason || ''
+    },
+    { timeoutMs: 30000 }
+  )
+/** 老师/管理员读取整卷批阅数据包（父提交 + 各题子提交/图片/审核快照） */
+export const getPaperSubmissionForTeacher = (submissionId) =>
+  callRaw('paper.submission.get', { submission_id: submissionId || '' })
+
 export const getReview = (submissionId) => callRaw('review.get', { submission_id: submissionId })
 /** 标准化报告数据包（只读；报告模板在前端固定拼装，分数来自老师确认快照）
  * options.scope: 'paper'（默认，整卷）| 'question'（单题：仅聚合这道题） */
@@ -480,7 +572,7 @@ export const importRubric = (payload) => callRaw('rubric.import', payload)
 /* AI 初批（取证 + 后端机械计分）                                      */
 /* ------------------------------------------------------------------ */
 
-export const aiGrade = (payload) => callRaw('ai.grade', payload)
+export const aiGrade = (payload) => callRaw('ai.grade', payload, { timeoutMs: 58000 })
 
 /* ------------------------------------------------------------------ */
 /* OCR 云端能力（方案A 云函数 Tesseract + 方案B 视觉模型）                 */

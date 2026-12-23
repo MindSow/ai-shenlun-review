@@ -111,15 +111,15 @@ test('接线：main.jsx 监听 vite:preloadError；pdfjs / tesseract / OCR 动�
   assert.match(main, /vite:preloadError/)
   assert.match(main, /reloadOnceForStaleChunk\(window\)/)
 
-  const paper = readFileSync(path.join(ROOT, 'src', 'lib', 'paperDocImport.js'), 'utf8')
+  const paper = readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperDocImport.js'), 'utf8')
   assert.match(paper, /handleDynamicImportFailure\(error\)/, 'pdfjs 动态加载失败应兜底刷新')
   assert.match(paper, /pdfjsPromise = null/, '失败后应清空缓存以便重试')
 
-  const ocr = readFileSync(path.join(ROOT, 'src', 'lib', 'pdfOcr.js'), 'utf8')
+  const ocr = readFileSync(path.join(ROOT, 'src', 'features', 'imaging', 'pdfOcr.js'), 'utf8')
   assert.ok(!/tesseract/.test(ocr), 'pdfOcr 已改为云端 OCR，不再动态加载浏览器 tesseract')
   assert.match(ocr, /import \{ loadPdfJs/, 'PDF 渲染沿用带动态加载兜底的 pdfjs')
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /consumeStaleChunkNotice\(window\.sessionStorage\)/, '自动刷新后应提示重新选择文件')
   assert.match(panel, /应用刚刚更新过，页面已自动刷新/)
   assert.match(panel, /isDynamicImportFailure\(error\)/)

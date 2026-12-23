@@ -29,8 +29,8 @@ import {
   updatePackQuestionRequirements,
   updatePackRule,
   validatePaperPack
-} from '../../../src/lib/paperPack.js'
-import { cleanPaperSource, parseRubricLines, summarizeCleanResult } from '../../../src/lib/paperPackClean.js'
+} from '../../../src/features/paper/paperPack.js'
+import { cleanPaperSource, parseRubricLines, summarizeCleanResult } from '../../../src/features/paper/paperPackClean.js'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
@@ -409,7 +409,7 @@ test('单文件规则清洗：封面说明句不当试卷标题，回退到文�
 })
 
 test('paper.rubric 端点接线 + 前端调用 + 清洗面板契约', () => {
-  const apiIndex = readFileSync(path.join(ROOT, 'functions/api/index.js'), 'utf8')
+  const apiIndex = readFileSync(path.join(ROOT, 'functions/api/index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions/api/kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions/api/handlers/grading.js'), 'utf8')
   assert.match(apiIndex, /'paper\.rubric': handlePaperRubric/)
   assert.match(apiIndex, /async function handlePaperRubric\(payload\)/)
   assert.match(apiIndex, /paperLayout\.buildRubricInferPrompt\(question\)/)
@@ -418,7 +418,7 @@ test('paper.rubric 端点接线 + 前端调用 + 清洗面板契约', () => {
   assert.match(client, /export const inferRubricForQuestion/)
   assert.match(client, /callRaw\('paper\.rubric', \{ question: question \|\| \{\} \}, \{ timeoutMs: 70000 \}\)/)
 
-  const panel = readFileSync(path.join(ROOT, 'src/pages/admin/AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src/pages/admin/AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src/features/paper/paperCleanView.js'), 'utf8')
   assert.match(panel, /cleanPaperSource\(text, \{ file: file\.name/)
   // 导出 JSON / Markdown 已移到「管理试卷 → 试卷详情」；清洗面板不再提供导出按钮
   assert.ok(!/packToJsonText|packToMarkdown/.test(panel), '清洗面板不再负责导出标准包')
@@ -443,7 +443,7 @@ test('paper.rubric 端点接线 + 前端调用 + 清洗面板契约', () => {
 
 test('导出 JSON 标准包 / Markdown 校对稿移到「管理试卷 → 试卷详情」，从已入库题目与绑定采分点重建标准包', () => {
   const detailPage = readFileSync(path.join(ROOT, 'src/pages/admin/AdminPaperDetail.jsx'), 'utf8')
-  assert.match(detailPage, /import \{ packFromPaperDetail, packToJsonText, packToMarkdown \} from '\.\.\/\.\.\/lib\/paperPack\.js'/, '试卷详情引入标准包重建与导出函数')
+  assert.match(detailPage, /import \{ packFromPaperDetail, packToJsonText, packToMarkdown \} from '\.\.\/\.\.\/features\/paper\/paperPack\.js'/, '试卷详情引入标准包重建与导出函数')
   assert.match(detailPage, /getRubric,/, '按题目绑定的采分点 ID 读取采分点规则')
   assert.match(detailPage, /async function handleExport\(kind\)/, '应有导出处理函数')
   assert.match(detailPage, /导出 JSON 标准包/, '试卷详情提供「导出 JSON 标准包」')

@@ -11,7 +11,8 @@
  *   transition 失败时明确提示「审核已存为草稿但状态未迁移」，绝不吞掉。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Input, Select, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Select, Tag, Tooltip, Typography } from 'antd'
+import { CheckOutlined, InfoCircleOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import AnnotationStage, {
   buildAnnotations,
@@ -20,16 +21,16 @@ import AnnotationStage, {
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
-import ScorePanel from '../../components/ScorePanel.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
 import { getReview, getSubmission, saveReview, transition } from '../../lib/api.js'
+import { loadPageImage } from '../../features/imaging/pageImages.js'
 import {
   normalizeReviewPages,
   pageImageUrl,
   pickReviewRules,
   unwrapReview
-} from '../../lib/reviewSnapshot.js'
+} from '../../features/review/reviewSnapshot.js'
 import {
   DIFF_ATTRIBUTION,
   DIFF_ATTRIBUTION_LABEL,
@@ -40,6 +41,24 @@ import {
   SUBMISSION_STATE,
   canEnterCandidatePool
 } from '../../lib/constants.js'
+import {
+  applyRuleActionPatch,
+  reviseScoreHint,
+  ruleActionFeedback,
+  ruleActionView,
+  ruleCriterionTooltip,
+  rulePoints,
+  ruleReasonTooltip
+} from '../../features/review/teacherReview.js'
+import {
+  displayScore,
+  pickNumber,
+  readText,
+  rawTime,
+  formatTime,
+  pad2,
+  isRuleChanged
+} from '../../features/review/teacherReviewPresentation.js'
 
 const ACTION_ORDER = [
   REVIEW_ACTION.ACCEPT,
@@ -60,7 +79,9 @@ const EMPTY_EDIT = Object.freeze({
   action: REVIEW_ACTION.ACCEPT,
   reason: '',
   score: '',
-  attribution: ''
+  attribution: '',
+  // 「认可」是默认动作，未点击前不算已确认；点击后必须给出明确反馈（按钮变为已认可）
+  confirmed: false
 })
 
 const NEEDS_REASON = [REVIEW_ACTION.CORRECT, REVIEW_ACTION.REASON_ONLY]
@@ -68,62 +89,9 @@ const NEEDS_SCORE = [REVIEW_ACTION.CORRECT]
 
 // 字段块布局（类名仍留给主程在 styles.css 里统一覆盖）
 const FIELD_STYLE = { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }
-// 三栏：左侧概览 / 中间原文批注 / 右侧分数与操作
+// 两栏：左侧提交概览（保留原位） / 右侧上方原文批注、下方老师修改（规则操作、打分与提交）
 const LAYOUT_STYLE = {
-  gridTemplateColumns: 'minmax(180px, 0.6fr) minmax(0, 1.8fr) minmax(320px, 1fr)'
-}
-
-function pickNumber(source, keys) {
-  if (!source) return null
-  for (let i = 0; i < keys.length; i += 1) {
-    const value = source[keys[i]]
-    if (typeof value === 'number') return value
-    if (typeof value === 'string' && value !== '') return value
-  }
-  return null
-}
-
-function readText(source, keys) {
-  if (!source) return ''
-  for (let i = 0; i < keys.length; i += 1) {
-    const value = source[keys[i]]
-    if (typeof value === 'string' && value) return value
-    if (typeof value === 'number') return String(value)
-  }
-  return ''
-}
-
-function rawTime(value) {
-  if (value && typeof value === 'object') {
-    if (value.$date) return value.$date
-    if (value.seconds) return value.seconds * 1000
-    if (value.time) return value.time
-  }
-  return value
-}
-
-function formatTime(value) {
-  const raw = rawTime(value)
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-
-function pad2(value) {
-  return String(value).padStart(2, '0')
-}
-
-function isRuleChanged(rule, edit) {
-  if (!rule || !edit) return false
-  const action = edit.action || REVIEW_ACTION.ACCEPT
-  if (action !== REVIEW_ACTION.ACCEPT) return true
-  if (edit.reason && edit.reason !== (rule.reason || '')) return true
-  if (edit.score !== '' && edit.score !== undefined && edit.score !== null) {
-    const aiScore = rule.score === undefined || rule.score === null ? '' : String(rule.score)
-    if (String(edit.score) !== aiScore) return true
-  }
-  return false
+  gridTemplateColumns: 'minmax(230px, 270px) minmax(0, 1fr)'
 }
 
 export default function TeacherReview({ route, me, onNavigate }) {
@@ -135,6 +103,31 @@ export default function TeacherReview({ route, me, onNavigate }) {
   const [loadError, setLoadError] = useState(null)
   const [submission, setSubmission] = useState(null)
   const [pages, setPages] = useState([])
+  // 整卷切分子提交的页面只下发元数据（has_image），按页懒加载原图供批注叠加显示
+  useEffect(() => {
+    const missing = pages.filter((page) => page && !pageImageUrl(page) && (page._id || page.id || page.page_id))
+    if (!missing.length) return undefined
+    let alive = true
+    missing.forEach((page) => {
+      const pageId = String(page._id || page.id || page.page_id)
+      loadPageImage(pageId)
+        .then((dataUrl) => {
+          if (!alive || !dataUrl) return
+          setPages((prev) =>
+            prev.map((item) => {
+              if (!item) return item
+              const key = String(item._id || item.id || item.page_id || '')
+              if (key !== pageId || pageImageUrl(item)) return item
+              return Object.assign({}, item, { image_url: dataUrl })
+            })
+          )
+        })
+        .catch(() => {})
+    })
+    return () => {
+      alive = false
+    }
+  }, [pages])
   const [reviewDoc, setReviewDoc] = useState(null)
   const [snapshots, setSnapshots] = useState({ ai: null, teacher: null })
   const [reviewError, setReviewError] = useState(null)
@@ -218,7 +211,8 @@ export default function TeacherReview({ route, me, onNavigate }) {
           action: rule.action || REVIEW_ACTION.ACCEPT,
           reason: rule.reason || '',
           score: rule.score === undefined || rule.score === null ? '' : String(rule.score),
-          attribution: rule.attribution || ''
+          attribution: rule.attribution || '',
+          confirmed: true
         }
       })
       setEdits(seed)
@@ -295,6 +289,19 @@ export default function TeacherReview({ route, me, onNavigate }) {
     })
   }, [])
 
+  /**
+   * 规则动作按钮：认可 = 确认按 AI 判定计分（记录 confirmed 并高亮为「已认可」）；
+   * 其它动作切换为对应编辑态。点「认可」时清空此前临时输入，回到与 AI 初批一致的基线。
+   */
+  const handleRuleAction = useCallback((code, option) => {
+    if (!code) return
+    setSelectedCode(code)
+    setEdits((prev) => {
+      const base = prev[code] || EMPTY_EDIT
+      return { ...prev, [code]: applyRuleActionPatch(base, option) }
+    })
+  }, [])
+
   // 键盘快捷：A = 认可，R = 移除；焦点在输入框内不生效。
   useEffect(() => {
     function handleKeyDown(event) {
@@ -309,13 +316,11 @@ export default function TeacherReview({ route, me, onNavigate }) {
       const known = aiRules.some((rule) => rule && String(rule.code) === selectedCode)
       if (!known) return
       event.preventDefault()
-      setEdit(selectedCode, {
-        action: key === 'a' ? REVIEW_ACTION.ACCEPT : REVIEW_ACTION.REMOVE
-      })
+      handleRuleAction(selectedCode, key === 'a' ? REVIEW_ACTION.ACCEPT : REVIEW_ACTION.REMOVE)
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedCode, aiRules, setEdit])
+  }, [selectedCode, aiRules, handleRuleAction])
 
   function buildTeacherRules() {
     return aiRules.map((rule, index) => {
@@ -343,6 +348,7 @@ export default function TeacherReview({ route, me, onNavigate }) {
         loss_type: (rule && rule.loss_type) || '',
         material_source: (rule && rule.material_source) || '',
         partial_score: rule && rule.partial_score !== undefined ? rule.partial_score : null,
+        max_score: rule && rule.max_score !== undefined ? rule.max_score : null,
         ai_status: rule && rule.status ? rule.status : '',
         status: rule && rule.status ? rule.status : '',
         ai_score: rule && rule.score !== undefined ? rule.score : null,
@@ -620,47 +626,51 @@ export default function TeacherReview({ route, me, onNavigate }) {
 
       {!busy && !loadError && submissionId ? (
         <div className="review teacher-review__layout" style={LAYOUT_STYLE}>
-          <Card className="teacher-review__sidebar" styles={{ body: { padding: 16 } }}>
-            <Typography.Title level={5} className="teacher-review__sidebar-title">提交概览</Typography.Title>
-            <p className="teacher-review__state">
-              <StatusBadge state={stateValue} />
-            </p>
-            <dl className="teacher-review__facts">
-              <dt>提交 ID</dt>
-              <dd className="teacher-review__mono">{submissionId}</dd>
-              <dt>学员</dt>
-              <dd>{readText(submission, ['student_name', 'student', 'user_name']) || '—'}</dd>
-              <dt>班级</dt>
-              <dd>{readText(submission, ['class_name', 'class_title', 'class']) || readText(submission, ['class_id']) || '—'}</dd>
-              <dt>提交时间</dt>
-              <dd>{formatTime(submission && (submission.submitted_at || submission.created_at))}</dd>
-              <dt>AI 初批</dt>
-              <dd>{aiSnapshot ? '已加载' : '未加载（禁止提交）'}</dd>
-              <dt>原文页数</dt>
-              <dd>{pages.length}</dd>
-            </dl>
-            <div className="teacher-review__progress">
-              <span className="kpi__value">
-                {changedCount} / {aiRules.length}
-              </span>
-              <span className="muted">条规则已改动</span>
-            </div>
-            <p className="muted teacher-review__shortcuts">
-              快捷键：A = 认可，R = 移除（焦点在非输入框时生效）。点击规则可定位原文批注。
-            </p>
+          <Card
+            className="teacher-review__sidebar"
+            size="small"
+            styles={{ body: { padding: '10px 12px' } }}
+          >
+              <div className="teacher-review__overview-head">
+                <Typography.Title level={5} className="teacher-review__sidebar-title">
+                  提交概览
+                </Typography.Title>
+                <StatusBadge state={stateValue} />
+                <span className="teacher-review__progress muted">
+                  <strong>{changedCount}</strong> / {aiRules.length} 条规则已改动
+                </span>
+              </div>
+              <dl className="teacher-review__facts">
+                <dt>学员</dt>
+                <dd>{readText(submission, ['student_name', 'student', 'user_name']) || '—'}</dd>
+                <dt>班级</dt>
+                <dd>{readText(submission, ['class_name', 'class_title', 'class']) || readText(submission, ['class_id']) || '—'}</dd>
+                <dt>提交时间</dt>
+                <dd>{formatTime(submission && (submission.submitted_at || submission.created_at))}</dd>
+                <dt>AI 初批</dt>
+                <dd>{aiSnapshot ? '已加载' : '未加载（禁止提交）'}</dd>
+                <dt>原文页数</dt>
+                <dd>{pages.length}</dd>
+                <dt>提交 ID</dt>
+                <dd className="teacher-review__mono">{submissionId}</dd>
+              </dl>
+              <p className="muted teacher-review__shortcuts">
+                快捷键：A = 认可，R = 移除（焦点在非输入框时生效）。点击右侧规则可定位原文批注。
+              </p>
           </Card>
 
-          <section className="teacher-review__stage review__stage">
-            <header className="teacher-review__stage-head row">
-              <Typography.Title level={5} style={{ margin: 0 }}>原文与批注</Typography.Title>
-              {selectedCode ? (
-                <Tag color={selectedHasBbox ? undefined : 'error'}>
-                  当前规则 {selectedCode}：{selectedHasBbox ? '已定位' : '该规则无原文定位'}
-                </Tag>
-              ) : (
-                <span className="muted">点击右侧规则或批注可定位</span>
-              )}
-            </header>
+          <div className="teacher-review__main">
+            <section className="teacher-review__stage review__stage">
+              <header className="teacher-review__stage-head row">
+                <Typography.Title level={5} style={{ margin: 0 }}>原文与批注</Typography.Title>
+                {selectedCode ? (
+                  <Tag color={selectedHasBbox ? undefined : 'error'}>
+                    当前规则 {selectedCode}：{selectedHasBbox ? '已定位' : '该规则无原文定位'}
+                  </Tag>
+                ) : (
+                  <span className="muted">点击右侧规则或批注可定位</span>
+                )}
+              </header>
 
             {selectedCode && !selectedHasBbox ? (
               <Alert
@@ -708,21 +718,26 @@ export default function TeacherReview({ route, me, onNavigate }) {
                 )
               })
             )}
-          </section>
+            </section>
 
-          <aside className="teacher-review__panel review__side">
-            <ScorePanel
-              finalScore={finalScore}
-              maxScore={maxScore}
-              rules={aiRules}
-              onFocusRule={setSelectedCode}
-              activeRuleCode={selectedCode}
-              note="AI 初批的规则结果；老师的改动在下方操作区，总分始终由后端累加。"
-            />
-
+            <aside className="teacher-review__panel review__side">
             <Card className="teacher-review__ops">
               <header className="teacher-review__ops-head row">
-                <Typography.Title level={5} style={{ margin: 0 }}>规则操作</Typography.Title>
+                <div>
+                  <Typography.Title level={5} style={{ margin: 0 }}>
+                    老师修改
+                    <InfoTip title="老师修改说明">
+                      右侧为老师修改区：分数为后端按 assign 策略对当前规则机械累加的总分，前端只展示、不自行加减分。
+                      老师认可默认沿用 AI 初批得分；点「修正」并填写分值后由后端重新累加。每条规则旁标注满分与 AI 得分，
+                      批阅理由与判据收在行内图标里，鼠标悬停查看。
+                    </InfoTip>
+                  </Typography.Title>
+                  <p className="teacher-review__score-summary" role="status">
+                    <span className="muted">当前总分</span>
+                    <strong className="teacher-review__score-value">{displayScore(finalScore)}</strong>
+                    <span className="muted">/ {displayScore(maxScore)}</span>
+                  </p>
+                </div>
                 <Button onClick={addNewRule}>新增规则</Button>
               </header>
               <p className="muted teacher-review__ops-hint">
@@ -740,39 +755,61 @@ export default function TeacherReview({ route, me, onNavigate }) {
                     const code = rule && rule.code ? String(rule.code) : `rule-${index}`
                     const edit = edits[code] || EMPTY_EDIT
                     const action = edit.action || REVIEW_ACTION.ACCEPT
+                    const accepted = action === REVIEW_ACTION.ACCEPT
+                    // 认可为默认动作：只有老师点过「认可」（或已有老师快照）才显示为已认可，避免点了没反应
+                    const acceptedConfirmed = accepted && Boolean(edit.confirmed)
                     const changed = isRuleChanged(rule, edits[code])
                     const hasBbox = Boolean(normalizeBbox(rule && rule.bbox))
                     const isSelected = selectedCode === code
+                    const points = rulePoints(rule)
                     const ruleClass = isSelected
                       ? 'teacher-review__rule teacher-review__rule--active'
                       : 'teacher-review__rule'
                     return (
                       <li key={code} className={ruleClass}>
-                        <Button
-                          type="text"
-                          className="teacher-review__rule-head row"
-                          onClick={() => setSelectedCode(code)}
-                          aria-pressed={isSelected}
-                          style={{
-                            width: '100%',
-                            height: 'auto',
-                            padding: '4px 0',
-                            whiteSpace: 'normal',
-                            justifyContent: 'flex-start'
-                          }}
-                        >
-                          <span className="teacher-review__rule-code">{code}</span>
-                          <span className="teacher-review__rule-criterion">
-                            {rule && rule.criterion ? rule.criterion : '（后端未返回 criterion）'}
-                          </span>
-                          <span className="teacher-review__rule-score">
-                            {rule && rule.score !== undefined && rule.score !== null
-                              ? `${rule.score} 分`
-                              : '分值未返回'}
-                          </span>
-                        </Button>
+                        <div className="teacher-review__rule-head row">
+                          <Button
+                            type="text"
+                            className="teacher-review__rule-select"
+                            onClick={() => setSelectedCode(code)}
+                            aria-pressed={isSelected}
+                            style={{
+                              height: 'auto',
+                              padding: '2px 0',
+                              whiteSpace: 'normal',
+                              textAlign: 'left',
+                              flex: 1,
+                              minWidth: 0
+                            }}
+                          >
+                            <span className="teacher-review__rule-code">{code}</span>
+                            <span className="teacher-review__rule-score">
+                              AI {points.aiLabel} / {points.maxLabel}
+                            </span>
+                          </Button>
+                          <Tooltip
+                            title={
+                              <span style={{ whiteSpace: 'pre-wrap' }}>
+                                {ruleCriterionTooltip(rule)}
+                              </span>
+                            }
+                            placement="left"
+                          >
+                            <InfoCircleOutlined
+                              className="teacher-review__criterion-icon"
+                              tabIndex={0}
+                              aria-label={`查看 ${code} 的评分标准判据`}
+                            />
+                          </Tooltip>
+                        </div>
+
+                        <p className="teacher-review__rule-ai-reason">
+                          AI 批阅理由：{ruleReasonTooltip(rule)}
+                        </p>
 
                         <div className="teacher-review__rule-meta row">
+                          <Tag color="processing">规则满分 {points.maxLabel} 分</Tag>
+                          <Tag>AI 得分 {points.aiLabel} 分</Tag>
                           {hasBbox ? (
                             <Tag>有原文定位</Tag>
                           ) : (
@@ -783,25 +820,44 @@ export default function TeacherReview({ route, me, onNavigate }) {
                               {FINDING_STATUS_LABEL[rule.status] || String(rule.status)}
                             </Tag>
                           ) : null}
+                          {acceptedConfirmed ? (
+                            <Tag color="success">
+                              <CheckOutlined /> 已认可
+                            </Tag>
+                          ) : null}
                           {changed ? <Tag>已改动</Tag> : <span className="muted">未改动</span>}
                         </div>
 
-                        {rule && rule.reason ? (
-                          <p className="muted teacher-review__rule-ai-reason">AI 理由：{rule.reason}</p>
-                        ) : null}
-
                         <div className="teacher-review__actions row">
-                          {ACTION_ORDER.map((option) => (
-                            <Button
-                              key={option}
-                              type={action === option ? 'primary' : 'default'}
-                              className="teacher-review__action"
-                              onClick={() => setEdit(code, { action: option })}
-                            >
-                              {REVIEW_ACTION_LABEL[option]}
-                            </Button>
-                          ))}
+                          {ACTION_ORDER.map((option) => {
+                            const view = ruleActionView(option, action, edit.confirmed)
+                            return (
+                              <Button
+                                key={option}
+                                type={view.highlighted ? 'primary' : 'default'}
+                                className="teacher-review__action"
+                                aria-pressed={view.highlighted}
+                                icon={view.acceptedConfirmed ? <CheckOutlined /> : undefined}
+                                onClick={() => handleRuleAction(code, option)}
+                              >
+                                {view.label}
+                              </Button>
+                            )
+                          })}
                         </div>
+
+                        {accepted ? (
+                          <p
+                            className={
+                              acceptedConfirmed
+                                ? 'muted teacher-review__ack'
+                                : 'muted teacher-review__ack teacher-review__ack--pending'
+                            }
+                            role={acceptedConfirmed ? 'status' : undefined}
+                          >
+                            {ruleActionFeedback(rule, acceptedConfirmed)}
+                          </p>
+                        ) : null}
 
                         {NEEDS_REASON.indexOf(action) >= 0 || action === REVIEW_ACTION.REMOVE ? (
                           <div className="teacher-review__field" style={FIELD_STYLE}>
@@ -820,10 +876,12 @@ export default function TeacherReview({ route, me, onNavigate }) {
 
                         {NEEDS_SCORE.indexOf(action) >= 0 ? (
                           <div className="teacher-review__field" style={FIELD_STYLE}>
-                            <span>修正分值（必填，写入终审快照）</span>
+                            <span>{reviseScoreHint(rule)}</span>
                             <Input
                               type="number"
                               step="0.5"
+                              min="0"
+                              max={points.maxScore === null ? undefined : points.maxScore}
                               value={edit.score === undefined || edit.score === null ? '' : edit.score}
                               onChange={(event) => setEdit(code, { score: event.target.value })}
                             />
@@ -972,7 +1030,8 @@ export default function TeacherReview({ route, me, onNavigate }) {
                 </Button>
               ) : null}
             </Card>
-          </aside>
+            </aside>
+          </div>
         </div>
       ) : null}
     </>

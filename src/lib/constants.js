@@ -1,9 +1,32 @@
 /**
- * 唯一枚举来源：角色 / 提交状态机 / 题型 / 评分策略 / 差异归因 / 批注类型。
+ * 唯一枚举来源：角色 / 题型 / 评分策略 / 差异归因 / 批注类型。
  *
- * 铁律：状态机的真值在后端（functions/api/index.js）。本文件里的 TRANSITIONS
- * 只用于前端展示与按钮禁用提示，绝不作为放行依据；任何跳步都必须由后端拒绝。
+ * 提交状态机与迁移表来自 shared/contracts/submission.json（经 scripts/sync-shared.mjs
+ * 生成 src/lib/shared/submission.js，并与后端 lib/shared 同源）。
+ * 铁律：状态机的真值在后端；本文件里的 TRANSITIONS 只用于前端展示与按钮禁用提示，
+ * 绝不作为放行依据；任何跳步都必须由后端拒绝。
  */
+import {
+  SUBMISSION_STATE,
+  SUBMISSION_STATE_LABEL,
+  STATE_FLOW,
+  TRANSITIONS,
+  REVIEW_QUEUE_STATES,
+  STUDENT_TODO_STATES,
+  canTransition,
+  hasReport
+} from './shared/submission.js'
+
+export {
+  SUBMISSION_STATE,
+  SUBMISSION_STATE_LABEL,
+  STATE_FLOW,
+  TRANSITIONS,
+  REVIEW_QUEUE_STATES,
+  STUDENT_TODO_STATES,
+  canTransition,
+  hasReport
+}
 
 /** 角色 */
 export const ROLES = Object.freeze({
@@ -31,81 +54,6 @@ export const ROLE_HOME = Object.freeze({
   [ROLES.TEACHER]: '#/teacher/queue',
   [ROLES.ADMIN]: '#/admin/classes'
 })
-
-/**
- * 提交状态机（九态）
- * 草稿 → 待初批 → 已初批 → 待审核 → 已终审 → 批注合成 → 报告中 → 已读
- * 额外保留：待人工批改（AI 初批 schema 校验不通过时的降级态）
- */
-export const SUBMISSION_STATE = Object.freeze({
-  DRAFT: 'draft',
-  QUEUED_INITIAL: 'queued_initial',
-  INITIAL_DONE: 'initial_done',
-  MANUAL_PENDING: 'manual_pending',
-  PENDING_REVIEW: 'pending_review',
-  FINAL_REVIEWED: 'final_reviewed',
-  ANNOTATING: 'annotating',
-  REPORTING: 'reporting',
-  READ: 'read'
-})
-
-export const SUBMISSION_STATE_LABEL = Object.freeze({
-  [SUBMISSION_STATE.DRAFT]: '草稿',
-  [SUBMISSION_STATE.QUEUED_INITIAL]: '待初批',
-  [SUBMISSION_STATE.INITIAL_DONE]: '已初批',
-  [SUBMISSION_STATE.MANUAL_PENDING]: '待人工批改',
-  [SUBMISSION_STATE.PENDING_REVIEW]: '待审核',
-  [SUBMISSION_STATE.FINAL_REVIEWED]: '已终审',
-  [SUBMISSION_STATE.ANNOTATING]: '批注合成',
-  [SUBMISSION_STATE.REPORTING]: '报告中',
-  [SUBMISSION_STATE.READ]: '已读'
-})
-
-/** 状态机展示序列（不含降级态） */
-export const STATE_FLOW = Object.freeze([
-  SUBMISSION_STATE.DRAFT,
-  SUBMISSION_STATE.QUEUED_INITIAL,
-  SUBMISSION_STATE.INITIAL_DONE,
-  SUBMISSION_STATE.PENDING_REVIEW,
-  SUBMISSION_STATE.FINAL_REVIEWED,
-  SUBMISSION_STATE.ANNOTATING,
-  SUBMISSION_STATE.REPORTING,
-  SUBMISSION_STATE.READ
-])
-
-/**
- * 前端参考用迁移表。后端为唯一权威，二者不一致时以后端返回的
- * transition_rejected 为准，前端不得自行放宽。
- */
-export const TRANSITIONS = Object.freeze({
-  [SUBMISSION_STATE.DRAFT]: [SUBMISSION_STATE.QUEUED_INITIAL],
-  [SUBMISSION_STATE.QUEUED_INITIAL]: [
-    SUBMISSION_STATE.INITIAL_DONE,
-    SUBMISSION_STATE.MANUAL_PENDING
-  ],
-  [SUBMISSION_STATE.INITIAL_DONE]: [SUBMISSION_STATE.PENDING_REVIEW],
-  [SUBMISSION_STATE.MANUAL_PENDING]: [SUBMISSION_STATE.PENDING_REVIEW],
-  [SUBMISSION_STATE.PENDING_REVIEW]: [SUBMISSION_STATE.FINAL_REVIEWED],
-  [SUBMISSION_STATE.FINAL_REVIEWED]: [SUBMISSION_STATE.ANNOTATING],
-  [SUBMISSION_STATE.ANNOTATING]: [SUBMISSION_STATE.REPORTING],
-  [SUBMISSION_STATE.REPORTING]: [SUBMISSION_STATE.READ],
-  [SUBMISSION_STATE.READ]: []
-})
-
-export function canTransition(from, to) {
-  const allowed = TRANSITIONS[from]
-  return Array.isArray(allowed) && allowed.includes(to)
-}
-
-/** 是否已有可展示的报告：老师终审确认后即有（单题报告只需本题确认；整卷报告需整卷确认） */
-export function hasReport(state) {
-  return (
-    state === SUBMISSION_STATE.FINAL_REVIEWED ||
-    state === SUBMISSION_STATE.ANNOTATING ||
-    state === SUBMISSION_STATE.REPORTING ||
-    state === SUBMISSION_STATE.READ
-  )
-}
 
 /** 申论题型 */
 export const QUESTION_TYPES = Object.freeze({

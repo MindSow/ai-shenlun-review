@@ -26,9 +26,9 @@ import {
   suggestMaterialScope,
   suggestTaxonomyProfile,
   getSubtypeMeta as getSubtype
-} from '../../../src/lib/taxonomy.js'
-import { cleanPaperSource } from '../../../src/lib/paperPackClean.js'
-import { normalizePaperPack, questionPayloadFromPack } from '../../../src/lib/paperPack.js'
+} from '../../../src/features/rubric/taxonomy.js'
+import { cleanPaperSource } from '../../../src/features/paper/paperPackClean.js'
+import { normalizePaperPack, questionPayloadFromPack } from '../../../src/features/paper/paperPack.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -332,11 +332,11 @@ test('题目档案建议：文种/要素/材料范围/应用文身份从题干�
 })
 
 test('云函数附带同一份类目表，题目 create/update 持久化类目字段，清洗面板显示标准类目', () => {
-  const srcCopy = readFileSync(path.join(ROOT, 'src', 'data', 'shenlunTaxonomy.json'), 'utf8')
-  const fnCopy = readFileSync(path.join(ROOT, 'functions', 'api', 'lib', 'shenlunTaxonomy.json'), 'utf8')
-  assert.equal(fnCopy, srcCopy, 'functions/api/lib/shenlunTaxonomy.json 必须与 src 数据完全一致，改类目时同步两份')
+  const srcCopy = readFileSync(path.join(ROOT, 'shared', 'backend', 'paper', 'shenlunTaxonomy.json'), 'utf8')
+  const fnCopy = readFileSync(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'paper', 'shenlunTaxonomy.json'), 'utf8')
+  assert.equal(fnCopy, srcCopy, '云函数同步副本必须与 shared 唯一类目表一致，改类目时运行 sync-shared')
 
-  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8')
+  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'paper.js'), 'utf8')
   const createIdx = api.indexOf('async function handleQuestionCreate')
   const updateIdx = api.indexOf('async function handleQuestionUpdate')
   assert.ok(createIdx > 0 && updateIdx > createIdx)
@@ -355,7 +355,7 @@ test('云函数附带同一份类目表，题目 create/update 持久化类目�
   assert.match(updateBody, /data\.material_scope = questionMaterialScope/)
   assert.match(updateBody, /data\.context = questionContext/)
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /标准类目：/)
   assert.match(panel, /getSubtypeMeta\(q\.subtype\)/)
   assert.match(panel, /子类 \$\{subMeta\.label\}/)

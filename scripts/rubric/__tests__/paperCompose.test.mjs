@@ -11,12 +11,12 @@ import {
   paperPayloadFromEditor,
   questionPayloadFromEditor,
   validateComposeEditor
-} from '../../../src/lib/paperCompose.js'
+} from '../../../src/features/paper/paperCompose.js'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
-const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'paperLayout.js'))
+const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'paper', 'docStandardize.js'))
 
 function sampleComposed() {
   return {
@@ -223,7 +223,7 @@ test('AI 整理的轻量人工确认：要点标 AI 整理待核对、勾选确�
   assert.equal(Object.prototype.hasOwnProperty.call(built.rubric.rules[0], 'ai_draft'), false)
   assert.equal(Object.prototype.hasOwnProperty.call(built.rubric.rules[0], 'human_edited'), false)
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminComposePanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminComposePanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'admin', 'adminPaperView.js'), 'utf8')
   assert.match(panel, /import \{[^}]*Checkbox[^}]*\} from 'antd'/, '确认使用 antd Checkbox')
   assert.match(panel, /const \[confirmed, setConfirmed\] = useState\(false\)/, '确认勾选默认未勾选')
   assert.match(panel, /我已逐条核对本卷全部采分点（判据 \/ 分值 \/ 负面示例）/, '保存前必做的确认勾选文案')
@@ -238,7 +238,7 @@ test('AI 整理的轻量人工确认：要点标 AI 整理待核对、勾选确�
     assert.match(panel, new RegExp('function ' + fn + '\\([^)]*\\) \\{\\s*\\n\\s*setConfirmed\\(false\\)'), fn + ' 编辑后复位确认勾选')
   }
 
-  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8')
+  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'rubric.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'grading.js'), 'utf8')
   const importStart = api.indexOf('async function handleRubricImport')
   const importEnd = api.indexOf('async function handleRubricList', importStart)
   const importBody = api.slice(importStart, importEnd)
@@ -301,7 +301,7 @@ test('paperLayout.sanitizeComposedResult：保留 null 分值、规则清洗、n
 })
 
 test('paper.compose 端点：仅管理员/老师、只读不写库、调用已配置模型并返回结构', () => {
-  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8')
+  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'grading.js'), 'utf8')
   assert.match(api, /'paper\.compose': handlePaperCompose/)
   const idx = api.indexOf('async function handlePaperCompose')
   assert.ok(idx > 0)
@@ -320,7 +320,7 @@ test('前端接线：composePaperText + 直接输入面板（可编辑、校验�
   assert.match(client, /callRaw\('paper\.compose', \{ text:/)
   assert.match(client, /timeoutMs: 70000/)
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminComposePanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminComposePanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'admin', 'adminPaperView.js'), 'utf8')
   assert.match(panel, /composePaperText\(text\)/)
   assert.match(panel, /function patchPaper/)
   assert.match(panel, /function patchQuestion/)

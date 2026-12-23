@@ -6,13 +6,13 @@ import { readFileSync } from 'node:fs'
 import {
   normalizeOcrText,
   parsePaperDocument
-} from '../../../src/lib/paperDocImport.js'
+} from '../../../src/features/paper/paperDocImport.js'
 import {
   MAX_OCR_PAGES,
   PDF_OCR_CODES,
   PDF_OCR_JPEG_QUALITY,
   TARGET_PDF_RASTER_WIDTH
-} from '../../../src/lib/pdfOcr.js'
+} from '../../../src/features/imaging/pdfOcr.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -66,12 +66,12 @@ test('pdfOcr 常量：不设页数上限、渲染宽度与 JPEG 质量在合理�
 })
 
 test('扫描版 PDF 路径：只做本机页面渲染 + 云端 OCR，不再内置 tesseract/外链/密钥', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'lib', 'pdfOcr.js'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'features', 'imaging', 'pdfOcr.js'), 'utf8')
   assert.ok(!/from ['"]node:/.test(source), '浏览器 OCR 模块不得 import node:*')
   assert.ok(!/https?:\/\//.test(source), 'OCR 不得访问外链/CDN')
   assert.ok(!/api[_-]?key|secret|token/i.test(source), 'OCR 路径不应包含任何密钥/凭据')
   assert.ok(!/tesseract\.js/.test(source), '浏览器端不再加载 tesseract.js')
-  assert.match(source, /import \{ ocrRecognize \} from '\.\/api\.js'/, 'OCR 调用云端统一接口')
+  assert.match(source, /import \{ ocrRecognize \} from '\.\.\/\.\.\/lib\/api\.js'/, 'OCR 调用云端统一接口（前端 api 客户端仍在 lib）')
   assert.match(source, /ocrRecognize\(\[dataUrl\], \{ purpose: 'rubric_pdf' \}\)/, '扫描页以 rubric_pdf 用途上传云端识别')
   assert.match(source, /toDataURL\('image\/jpeg', PDF_OCR_JPEG_QUALITY\)/, '页面渲染为 JPEG data URL 供云端识别')
   assert.match(source, /pdfjs\.getDocument/, '仍使用 pdfjs 渲染扫描页')
@@ -85,9 +85,9 @@ test('vite.config 不再输出 tessdata 浏览器 OCR 运行文件', () => {
 })
 
 test('文档录入页：PDF_NO_TEXT 自动转云端 OCR，清洗后仍要逐题核对才入库', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(source, /PDF_NO_TEXT/, '应识别无文字层 PDF 错误码')
-  assert.match(source, /import\('\.\.\/\.\.\/lib\/pdfOcr\.js'\)/, '应按需动态加载 OCR 模块')
+  assert.match(source, /import\('\.\.\/\.\.\/features\/imaging\/pdfOcr\.js'\)/, '应按需动态加载 OCR 模块')
   assert.match(source, /recognizeScannedPdfToText/, '应调用扫描版 PDF OCR 入口')
   assert.match(source, /progress: info\.text/, 'OCR 识别进度应写回任务进度')
   assert.match(source, /云端 OCR/, '界面文案说明云端 OCR')
@@ -99,10 +99,10 @@ test('文档录入页：PDF_NO_TEXT 自动转云端 OCR，清洗后仍要逐题�
 })
 
 test('扫描版 PDF OCR 循环覆盖全部页面（无页数上限）', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'lib', 'pdfOcr.js'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'features', 'imaging', 'pdfOcr.js'), 'utf8')
   assert.match(source, /export const MAX_OCR_PAGES = null/)
   assert.match(source, /maxPages === null \? totalPages : Math\.min\(totalPages, maxPages\)/)
   assert.match(source, /for \(let pageNo = 1; pageNo <= pageCount; pageNo \+= 1\)/, '应逐页识别全部页面')
-  const pdf = readFileSync(path.join(ROOT, 'src', 'lib', 'paperDocImport.js'), 'utf8')
+  const pdf = readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperDocImport.js'), 'utf8')
   assert.match(pdf, /const totalPages = doc\.numPages/, 'PDF 文字层提取也不应限制页数')
 })

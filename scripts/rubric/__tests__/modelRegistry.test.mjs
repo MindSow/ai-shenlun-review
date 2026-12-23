@@ -13,11 +13,11 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const lib = require(path.join(ROOT, 'functions', 'api', 'lib', 'modelRegistry.js'))
+const lib = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'model', 'modelRegistry.js'))
 
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/model.js') + '\n' + read('functions/api/handlers/grading.js')
 const CLIENT = read('src/lib/api.js')
-const SETTINGS = read('src/pages/admin/AdminSettings.jsx')
+const SETTINGS = read('src/pages/admin/AdminSettings.jsx') + '\n' + read('src/features/admin/adminSettingsView.js')
 
 const KEY_A = 'sk-' + 'a'.repeat(30) + '1111'
 const KEY_V = 'sk-' + 'v'.repeat(30) + '3333'
@@ -630,7 +630,8 @@ test('后端接口与运行时接线：config.model.* 管理员鉴权、旧配�
   assert.ok(!/api_key\s*:/.test(auditBlock), '审计不记录密钥原文')
   assert.match(auditBlock, /masked: result\.service\.masked/)
   assert.match(auditBlock, /selected_model_ids: result\.service\.selected_model_ids/, '审计记录勾选的模型 id（非密钥）')
-  assert.match(read('functions/api/lib/modelRegistry.js'), /providers: publicPresets\(\),/, '公开状态带出服务商预设目录')
+  assert.match(read('functions/api/lib/shared/backend/model/modelRegistry.js'), /providers: publicPresets\(\),/, '公开状态带出服务商预设目录')
+  assert.throws(() => readFileSync(path.join(ROOT, 'functions', 'api', 'lib', 'modelRegistry.js')), '旧薄适配路径已移除（只保留重构后的引用路径）')
   assert.match(API, /provider_preset: asString\(payload && payload\.provider_preset/, '保存时接收服务商预设')
 
   const refreshStart = API.indexOf('async function handleConfigModelRefresh')
@@ -643,21 +644,30 @@ test('后端接口与运行时接线：config.model.* 管理员鉴权、旧配�
   assert.match(testBody, /modelRegistryLib\.findServiceModel\(service, modelId\)/, '只能测试已拉取的模型')
   assert.match(testBody, /pingVision\(/, '视觉模型用图片连通性测试')
   assert.match(testBody, /pingTextModel\(/, '文本模型用极短对话测试')
-  assert.match(API, /async function pingTextModel\(target, options\)[\s\S]{0,1600}fetch\(endpoint,/, '测试真实请求模型接口')
+  const pingBody = API.slice(API.indexOf('async function pingTextModel'), API.indexOf('async function pingTextModel') + 600)
+  assert.match(pingBody, /sharedModelPing\.pingText\(/, '文本连通性测试委托共享传输模块')
+  assert.match(read('functions/api/lib/shared/backend/model/ping.js'), /fetch\(endpoint,/, '共享模块真实请求模型接口')
 
   const callStart = API.indexOf('async function callAiJson')
   const callBody = API.slice(callStart, callStart + 1800)
   assert.match(callBody, /resolveAiRuntime\(appId\)/, '文本模型调用按应用解析绑定')
-  assert.match(callBody, /fetch\(runtime\.endpoint,/, '按绑定服务接口地址请求')
+  assert.match(callBody, /endpoint: runtime\.endpoint/, '按绑定服务接口地址请求')
   assert.match(callBody, /model: model,/, '按绑定模型 id 请求')
+  assert.match(callBody, /sharedModelChat\.callChatCompletion\(/, '统一走共享传输底座')
+  const sharedChat = read('functions/api/lib/shared/backend/model/chat.js')
+  assert.match(sharedChat, /fetch\(endpoint,/, '共享底座按绑定服务接口地址请求')
+  assert.match(sharedChat, /response_format: safe\.responseFormat/, '支持 JSON 对象输出模式')
   assert.match(API, /callGradingModel\(prompt\)[\s\S]{0,160}app: 'ai_grade'/, 'AI 初批绑定 ai_grade')
   assert.match(API, /callAiJson\(prompt, \{ maxTokens: 2500, timeoutMs: 45000 \}\)/, '整理清洗沿用默认 paper_authoring')
 
   const resolveStart = API.indexOf('async function resolveAiRuntime')
-  const resolveBody = API.slice(resolveStart, resolveStart + 2200)
+  const resolveBody = API.slice(resolveStart, resolveStart + 900)
   assert.match(resolveBody, /modelRegistryLib\.readRegistry\(row\)\.registry/)
-  assert.match(resolveBody, /modelRegistryLib\.resolveAiRuntime\(registry, appId, process\.env\)/)
+  assert.match(resolveBody, /sharedModelRouting\.pickAiRuntime\(registry, appId, process\.env\)/, '运行时解析委托共享路由模块')
   assert.match(resolveBody, /AI_KEY_MISSING|resolved\.code/)
+  const sharedRouting = read('functions/api/lib/shared/backend/model/routing.js')
+  assert.match(sharedRouting, /modelRegistry\.resolveAiRuntime\(registry, normalizedApp, env\)/, '共享路由按应用解析绑定')
+  assert.match(sharedRouting, /fallbacks = \['paper_authoring', 'ai_grade'\]/, 'ai_report 未绑定时回退到已有应用模型')
 
   const ocrRuntimeStart = API.indexOf('async function readOcrRuntimeSettings')
   const ocrRuntimeBody = API.slice(ocrRuntimeStart, ocrRuntimeStart + 700)

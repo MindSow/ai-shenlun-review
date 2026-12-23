@@ -1,6 +1,6 @@
 /**
  * 标准类目参考页（只读，Ant Design 组件）：展示「题目类目」与「评分标准类目」。
- * 数据全部来自 src/data/shenlunTaxonomy.json；这里只负责呈现，不写库、不改任何规则。
+ * 数据全部来自 shared/backend/paper/shenlunTaxonomy.json；这里只负责呈现，不写库、不改任何规则。
  */
 import { Card, Collapse, Space, Table, Tag, Typography } from 'antd'
 import InfoTip from './InfoTip.jsx'
@@ -16,7 +16,7 @@ import {
   ANSWER_ELEMENTS,
   MATERIAL_SCOPES,
   CONTROLLED_TAGS
-} from '../lib/taxonomy.js'
+} from '../features/rubric/taxonomy.js'
 
 const LAYER_LABEL = {
   content: '内容层（逐题）',
@@ -381,7 +381,7 @@ export default function TaxonomyReference() {
             <p style={{ marginBottom: 0 }}>
               题目与评分标准拆成两张正交的有限枚举表：题目类目规定「这道题考什么、按什么维度给分」，
               评分标准类目规定「每个采分点属于哪个维度、怎么判定、怎么给分」。
-              类目表是唯一枚举来源（<Code>src/data/shenlunTaxonomy.json</Code>），机器可校验；
+              类目表是唯一枚举来源（<Code>shared/backend/paper/shenlunTaxonomy.json</Code>），机器可校验；
               模板与实例化规则不变（仍见 <Code>scripts/rubric/layers.md</Code>），本页只读展示。
             </p>
           </InfoTip>

@@ -9,22 +9,22 @@ import {
   stageForScore,
   REPORT_TEMPLATE_VERSION,
   LOSS_TYPE
-} from '../../../src/lib/report.js'
+} from '../../../src/features/report/reportTemplate.js'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
-const grading = require(path.join(ROOT, 'functions', 'api', 'lib', 'grading.js'))
+const grading = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'grading', 'engine.js'))
 
 function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API = read('functions/api/index.js')
-const STUDENT_SERVER = read('functions/student-api/server.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js') + '\n' + read('functions/api/handlers/submission.js')
+const STUDENT_SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
 const CLIENT = read('src/lib/api.js')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
-const PAPER_REPORTS = read('src/components/PaperReports.jsx')
+const PAPER_REPORTS = read('src/components/PaperReports.jsx') + '\n' + read('src/features/report/paperReportsView.jsx')
 
 function makeBundle(overrides = {}) {
   const q1 = {

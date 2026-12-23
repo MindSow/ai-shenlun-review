@@ -18,139 +18,23 @@ import { getRubric, importRubric, listQuestions, listRubrics, updateQuestion } f
 import { QUESTION_TYPE_LABEL, VALIDATION_CODE } from '../../lib/constants.js'
 import rubricTemplates from '../../data/rubricTemplates.json'
 import TaxonomyReference from '../../components/TaxonomyReference.jsx'
+import RubricRevisionDrawer from '../../components/RubricRevisionDrawer.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
-import { declaredVariableNames, instantiateTemplate } from '../../lib/rubricTemplate.js'
+import { declaredVariableNames, instantiateTemplate } from '../../features/rubric/rubricTemplate.js'
 import tagRules from '../../../scripts/rubric/tag-rules.json'
-
-const SUPPORTED_TEMPLATES = (rubricTemplates.templates || []).filter((t) => t.supported === true)
-
-function contentGroupsOf(template) {
-  return template && Array.isArray(template.groups)
-    ? template.groups.filter((group) => group.layer === 'content')
-    : []
-}
-
-function genericRulesOf(template) {
-  return template && Array.isArray(template.generic_rules) ? template.generic_rules : []
-}
-
-function emptyBuilderFor(template) {
-  const contentGroups = contentGroupsOf(template)
-  const rows = []
-  for (const group of contentGroups) {
-    const need = Number.isInteger(group.min_rules) && group.min_rules > 0 ? group.min_rules : 0
-    for (let i = 0; i < need; i += 1) {
-      rows.push({
-        code: `K${rows.length + 1}`,
-        group: group.name,
-        point_no: String(rows.length + 1),
-        max_score: '',
-        criterion: '',
-        negative_example: '',
-        tags: '必答点'
-      })
-    }
-  }
-  return {
-    question_id: '',
-    rubric_id: '',
-    version: '1',
-    title: '',
-    total_score: '',
-    variables: {},
-    contentRules: rows,
-    includeOptional: []
-  }
-}
-
-function splitTags(text) {
-  return String(text || '')
-    .split(/[;；,，、\s]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
-
-const VALIDATION_ITEMS = [
-  {
-    code: VALIDATION_CODE.SCORE_NOT_CLOSED,
-    label: '分值未闭合',
-    detail: '各采分点分值之和与题目满分不一致时触发；校验器拒绝入库。'
-  },
-  {
-    code: VALIDATION_CODE.CODE_DUPLICATED,
-    label: '采分点 code 重复',
-    detail: '同一套 rubric 内 code 必须唯一，否则批注与报告无法稳定对齐。'
-  },
-  {
-    code: VALIDATION_CODE.CRITERION_EMPTY,
-    label: 'criterion 为空',
-    detail: '采分点必须给出可判定的判定标准文本，空 criterion 直接判失败。'
-  },
-  {
-    code: VALIDATION_CODE.TAG_CONFLICT,
-    label: '标签冲突',
-    detail: '同一采分点的互斥标签同时出现时触发，需要人工确认后重新导入。'
-  }
-]
-
-function pickList(data, keys) {
-  if (Array.isArray(data)) return data
-  if (data && typeof data === 'object') {
-    for (let i = 0; i < keys.length; i += 1) {
-      if (Array.isArray(data[keys[i]])) return data[keys[i]]
-    }
-  }
-  return []
-}
-
-function readText(item, keys) {
-  if (!item) return ''
-  for (let i = 0; i < keys.length; i += 1) {
-    const value = item[keys[i]]
-    if (typeof value === 'string' && value) return value
-    if (typeof value === 'number') return String(value)
-  }
-  return ''
-}
-
-function rawTime(value) {
-  if (value && typeof value === 'object') {
-    if (value.$date) return value.$date
-    if (value.seconds) return value.seconds * 1000
-    if (value.time) return value.time
-  }
-  return value
-}
-
-function formatTime(value) {
-  const raw = rawTime(value)
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-
-/** 从后端错误 detail 里尽量提取校验码；提不到就原样展示，不臆造。 */
-function collectValidationCodes(error) {
-  if (!error) return []
-  const found = []
-  const detail = error.detail
-  if (Array.isArray(detail)) {
-    detail.forEach((item) => {
-      const code = typeof item === 'string' ? item : item && item.code
-      if (typeof code === 'string' && code) found.push(code)
-    })
-  } else if (detail && typeof detail === 'object' && Array.isArray(detail.errors)) {
-    detail.errors.forEach((item) => {
-      const code = typeof item === 'string' ? item : item && item.code
-      if (typeof code === 'string' && code) found.push(code)
-    })
-  }
-  const direct = error.code
-  const known = Object.keys(VALIDATION_CODE).map((key) => VALIDATION_CODE[key])
-  if (typeof direct === 'string' && known.indexOf(direct) >= 0) found.push(direct)
-  return found.filter((code, index) => found.indexOf(code) === index)
-}
+import {
+  SUPPORTED_TEMPLATES,
+  VALIDATION_ITEMS,
+  contentGroupsOf,
+  genericRulesOf,
+  emptyBuilderFor,
+  splitTags,
+  pickList,
+  readText,
+  rawTime,
+  formatTime,
+  collectValidationCodes
+} from '../../features/rubric/rubricBuilderView.js'
 
 export default function AdminRubrics({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
@@ -168,6 +52,9 @@ export default function AdminRubrics({ route, me, onNavigate }) {
   const [builderBusy, setBuilderBusy] = useState(false)
   const [builderError, setBuilderError] = useState(null)
   const [builderResult, setBuilderResult] = useState(null)
+
+  // 修改已入库采分点：不覆盖旧版本，保存为同 rubric_id 的下一个版本并改绑题目
+  const [editingRubric, setEditingRubric] = useState(null)
 
   // 采分点管理分两块：可复用（题型模板） / 不可复用（逐题采分点，绑定到某道题）
   const routeQuestionId =
@@ -393,6 +280,36 @@ export default function AdminRubrics({ route, me, onNavigate }) {
     })
     setBuilderError(null)
   }
+
+  function openRubricRevision(item) {
+    if (!item || typeof item !== 'object') return
+    const rid = String(item.rubric_id || item.rubricId || '').trim()
+    const version = Number(item.version !== undefined ? item.version : item.rubric_version)
+    if (!rid || !Number.isInteger(version) || version < 1) {
+      setBuilderError({
+        code: 'BAD_ARGUMENT',
+        message: '缺少可修改的采分点版本信息（rubric_id / version）'
+      })
+      return
+    }
+    setEditingRubric({ rubricId: rid, version: version })
+  }
+
+  const handleRevisionSaved = useCallback(
+    async (result) => {
+      await Promise.all([load(), loadQuestions()])
+      if (!result || !Array.isArray(result.rebound_question_ids) || !result.rebound_question_ids.length) {
+        return
+      }
+      const rebound = result.rebound_question_ids.map((id) => String(id))
+      // 若当前正选中被改绑的题目，生成表单的下一版本号同步推进，避免再用旧版本提交
+      setBuilder((prev) => {
+        if (!prev.question_id || !rebound.includes(String(prev.question_id))) return prev
+        return Object.assign({}, prev, { version: String(Number(result.version) + 1) })
+      })
+    },
+    [load, loadQuestions]
+  )
 
   function toggleOptional(ruleId) {
     setBuilder((prev) => {
@@ -704,10 +621,11 @@ export default function AdminRubrics({ route, me, onNavigate }) {
       render: (_, item) => {
         const id = item.__rowKey
         const sourceRaw = String((item && item.source) || '').trim()
+        const fromRevision = sourceRaw === 'admin-edit'
         const fromClean = sourceRaw === 'pack_clean' || id.startsWith('RQ-')
         return (
-          <Tag color={fromClean ? 'success' : undefined}>
-            {fromClean ? '清洗入库' : '手工生成'}
+          <Tag color={fromRevision ? 'blue' : fromClean ? 'success' : undefined}>
+            {fromRevision ? '修订' : fromClean ? '清洗入库' : '手工生成'}
           </Tag>
         )
       }
@@ -730,6 +648,15 @@ export default function AdminRubrics({ route, me, onNavigate }) {
       title: '更新时间',
       key: 'updated_at',
       render: (_, item) => formatTime(item && (item.updated_at || item.imported_at || item.created_at))
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      render: (_, item) => (
+        <Button size="small" type="link" onClick={() => openRubricRevision(item)}>
+          修改
+        </Button>
+      )
     }
   ]
 
@@ -1038,19 +965,34 @@ export default function AdminRubrics({ route, me, onNavigate }) {
                     <Tag color="warning">尚未导入</Tag>
                   )}
                   {selectedQuestion.rubric_id ? (
-                    <Button
-                      size="small"
-                      style={{ marginLeft: 8 }}
-                      onClick={() => onNavigate && onNavigate('#/admin/questions/' + String(selectedQuestion._id || selectedQuestion.id || ''))}
-                    >
-                      查看题目详情
-                    </Button>
+                    <>
+                      <Button
+                        size="small"
+                        style={{ marginLeft: 8 }}
+                        onClick={() =>
+                          openRubricRevision({
+                            rubric_id: selectedQuestion.rubric_id,
+                            version: selectedQuestion.rubric_version
+                          })
+                        }
+                      >
+                        修改当前采分点
+                      </Button>
+                      <Button
+                        size="small"
+                        style={{ marginLeft: 8 }}
+                        onClick={() => onNavigate && onNavigate('#/admin/questions/' + String(selectedQuestion._id || selectedQuestion.id || ''))}
+                      >
+                        查看题目详情
+                      </Button>
+                    </>
                   ) : null}
                 </p>
                 {selectedQuestion.rubric_id ? (
                   <p className="muted">
-                    要修订判据请生成 v{Number(selectedQuestion.rubric_version || 0) + 1}（下方已按下一版本预填）；
-                    已发布作业仍按发布时的版本快照计分。
+                    修改会在保留 v{selectedQuestion.rubric_version} 的基础上生成新版本 v
+                    {Number(selectedQuestion.rubric_version || 0) + 1} 并自动改绑本题；
+                    也可在下方按新版本重新生成。已发布作业仍按发布时的版本快照计分。
                   </p>
                 ) : null}
               </div>
@@ -1484,6 +1426,16 @@ export default function AdminRubrics({ route, me, onNavigate }) {
 
         </>
       ) : null}
+
+      <RubricRevisionDrawer
+        open={Boolean(editingRubric)}
+        rubricId={editingRubric ? editingRubric.rubricId : ''}
+        rubricVersion={editingRubric ? editingRubric.version : 0}
+        rubricListItems={rubricsState.items}
+        questions={questionsState.items}
+        onClose={() => setEditingRubric(null)}
+        onSaved={handleRevisionSaved}
+      />
     </>
   )
 }

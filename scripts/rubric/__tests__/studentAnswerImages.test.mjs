@@ -9,7 +9,7 @@ import {
   ANSWER_IMAGE_QUALITY,
   isImageFileName,
   targetAnswerImageSize
-} from '../../../src/lib/answerImage.js'
+} from '../../../src/features/imaging/answerImage.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -18,12 +18,12 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const SERVER = read('functions/student-api/server.js')
-const API = read('functions/api/index.js')
+const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/submission.js')
 const CLIENT = read('src/lib/api.js')
 const ASSIGNMENTS = read('src/pages/student/StudentAssignments.jsx')
 const ANSWER_BOX = read('src/pages/student/StudentAnswerBox.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx')
+const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 
 /* ========================================================================== */
 /* 学员拍照上传 → 作答图片落库 → AI 初批按图片识别批改                          */
@@ -153,8 +153,8 @@ test('student-api 不得对 rdb 查询构造器链式调用 .catch（它只有 t
 })
 
 test('作答 OCR 改走云端模块：前端只调 ocr.recognize，不再加载浏览器 tesseract', () => {
-  const OCR = read('src/lib/answerOcr.js')
-  assert.match(OCR, /import \{ ocrRecognize \} from '\.\/api\.js'/, '统一走云端 ocr.recognize')
+  const OCR = read('src/features/imaging/answerOcr.js')
+  assert.match(OCR, /import \{ ocrRecognize \} from '\.\.\/\.\.\/lib\/api\.js'/, '统一走云端 ocr.recognize（前端 api 客户端仍在 lib）')
   assert.match(OCR, /ocrRecognize\(\[list\[i\]\], \{ purpose: 'answer_image' \}\)/, '以作答图片 + answer_image 用途调用')
   assert.match(OCR, /export async function recognizeAnswerImages\(dataUrls, options = \{\}\)/)
   assert.match(OCR, /ANSWER_OCR_CODES\.OCR_NO_IMAGES/, '没有图片明确报错')
@@ -164,15 +164,15 @@ test('作答 OCR 改走云端模块：前端只调 ocr.recognize，不再加载�
 })
 
 test('AI 初批页：显示学员上传的作答图片，可 OCR 转录并保存/回写后再运行', () => {
-  assert.match(GRADE_PAGE, /import \{ aiGrade, getSubmission, listRubrics, listSubmissions, reviseSubmission, setSubmissionAnswer \} from '\.\.\/lib\/api\.js'/)
-  assert.match(GRADE_PAGE, /import \{ recognizeAnswerImages \} from '\.\.\/lib\/answerOcr\.js'/)
+  assert.match(GRADE_PAGE, /import \{ aiGrade, getPaperSubmissionForTeacher, getSubmission, listRubrics, listSubmissions, reviseSubmission, setSubmissionAnswer \} from '\.\.\/lib\/api\.js'/)
+  assert.match(GRADE_PAGE, /import \{ recognizeAnswerImages \} from '\.\.\/features\/imaging\/answerOcr\.js'/)
   assert.match(GRADE_PAGE, /const \[answerPages, setAnswerPages\] = useState\(\[\]\)/, '保存提交的作答页用于展示')
   assert.match(GRADE_PAGE, /data\.pages/, '从 submission.get 读取作答页')
   assert.match(GRADE_PAGE, /学员提交的作答图片（\{answerPages\.length\} 页）/, '展示作答图片数量')
-  assert.match(GRADE_PAGE, /src=\{page\.image_data\}/, '渲染学员上传的作答图片')
+  assert.match(GRADE_PAGE, /src=\{pageSrc\}/, '渲染学员上传的作答图片（整卷切分页按页懒加载）')
   assert.match(GRADE_PAGE, /handleTranscribeImages/, '提供图片 OCR 转录按钮')
   assert.match(GRADE_PAGE, /识别作答图片文字（云端 OCR）/, '按钮文案说明云端 OCR')
-  assert.match(GRADE_PAGE, /recognizeAnswerImages\([\s\S]{0,120}answerPages\.map\(\(p\) => p\.image_data\)/, 'OCR 以作答图片为输入')
+  assert.match(GRADE_PAGE, /const ocrImages = await Promise\.all\(answerPages\.map\([\s\S]{0,600}loadPageImage\(p\.page_id\)[\s\S]{0,300}cropAnswerImageRegion\(source, crop\)[\s\S]{0,200}recognizeAnswerImages\(\s*ocrImages,/, 'OCR 以作答图片（整卷切分页按页取图并先按本题区域裁切）为输入')
   assert.match(GRADE_PAGE, /保存作答文本（转录）/, '可将修正后的转录文字保存到提交记录')
   assert.match(GRADE_PAGE, /await setSubmissionAnswer\(submissionId, trimmed\)/, '运行 AI 初批前回写修改后的作答文本')
   assert.match(GRADE_PAGE, /page\.ocr_text/, '读取每页已有识别文字作为草稿')

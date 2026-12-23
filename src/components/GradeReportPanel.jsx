@@ -12,45 +12,8 @@ import ErrorBanner from './ErrorBanner.jsx'
 import InfoTip from './InfoTip.jsx'
 import { generateAiReport, generateGradeReport } from '../lib/api.js'
 
-function downloadMarkdown(filename, content) {
-  try {
-    const blob = new Blob([content || ''], { type: 'text/markdown;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-    return ''
-  } catch (error) {
-    return (error && error.message) || '下载失败'
-  }
-}
-
-function copyMarkdown(content) {
-  if (typeof navigator === 'undefined' || !navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-    return Promise.reject(new Error('当前浏览器不支持剪贴板复制，请使用「下载 Markdown」'))
-  }
-  return navigator.clipboard.writeText(content || '')
-}
-
-function statusColor(status) {
-  if (status === 'appeared') return 'green'
-  if (status === 'partial') return 'gold'
-  if (status === 'not_appeared') return 'red'
-  if (status === 'uncertain') return 'orange'
-  if (status === 'removed') return 'default'
-  return 'default'
-}
-
-function scoreText(value) {
-  if (value === null || value === undefined || value === '') return '—'
-  const n = Number(value)
-  if (!Number.isFinite(n)) return String(value)
-  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100)
-}
+import { copyMarkdown, downloadMarkdown } from '../features/report/reportExport.js'
+import { scoreText, statusColor } from '../features/report/gradeReportView.js'
 
 export default function GradeReportPanel({ submissionId, autoGenerate = false, refreshKey = '', isAdmin = false }) {
   const [state, setState] = useState({ busy: false, error: null, report: null })

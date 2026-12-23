@@ -32,21 +32,9 @@ import {
   paperPayloadFromEditor,
   questionPayloadFromEditor,
   validateComposeEditor
-} from '../../lib/paperCompose.js'
+} from '../../features/paper/paperCompose.js'
 
-const TYPE_OPTIONS = Object.values(QUESTION_TYPES)
-
-function idOf(item) {
-  if (!item) return ''
-  return String(item._id || item.id || '')
-}
-
-function sanitizeRubricId(paperId, question, index) {
-  const qNo = String((question && question.question_no) || '').trim()
-  const raw = `RQ-${String(paperId || '').slice(0, 8)}-${qNo || 'Q' + (index + 1)}`
-  const cleaned = raw.replace(/[^\w-]/g, '').replace(/-+$/g, '')
-  return cleaned || `RQ-${String(paperId || '').slice(0, 8)}-${index + 1}`
-}
+import { TYPE_OPTIONS, idOf, sanitizeRubricId } from '../../features/admin/adminPaperView.js'
 
 async function nextRubricVersion(rubricId) {
   try {

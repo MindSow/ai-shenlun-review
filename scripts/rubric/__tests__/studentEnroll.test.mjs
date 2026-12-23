@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
 
-const auth = require(path.join(ROOT, 'functions', 'api', 'lib', 'studentAuth.js'))
+const auth = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'identity', 'studentAuth.js'))
 
 /* ========================================================================== */
 /* 学员登记与登录匹配的契约测试                                                  */
@@ -124,7 +124,7 @@ test('不填邀请码时姓名或手机后四位不对仍不能登录', () => {
 })
 
 test('学员登录接口与页面：邀请码可选、不填时按手机后四位查候选、多重匹配要求补充邀请码', () => {
-  const server = readFileSync(path.join(ROOT, 'functions', 'student-api', 'server.js'), 'utf8')
+  const server = readFileSync(path.join(ROOT, 'functions', 'student-api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'student-api', 'actions.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'student-api', 'server.js'), 'utf8')
   assert.match(server, /const hasInviteCode = Boolean\(normalized\.invite_code\)/, '按是否填写邀请码分流')
   assert.match(server, /hasInviteCode \? 'data->>invite_code' : 'data->>phone_suffix'/, '未填邀请码时按手机后四位查候选')
   assert.match(server, /const matches = studentAuth\.findMatchingStudents\(candidates, normalized\)/)

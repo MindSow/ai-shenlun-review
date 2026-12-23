@@ -5,6 +5,7 @@
   "description": "学员端公网 API：HTTP 云函数，挂载在应用域名的公网路径上，不依赖 CloudBase 员工会话",
   "main": "server.js",
   "dependencies": {
-    "@cloudbase/node-sdk": "4.2.1"
+    "@cloudbase/node-sdk": "4.2.1",
+    "jpeg-js": "0.4.4"
   }
 }

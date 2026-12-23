@@ -26,9 +26,9 @@ function read(rel) {
 const APP = read('src/App.jsx')
 const SHELL = read('src/components/AppShell.jsx')
 const QUESTIONS = read('src/pages/admin/AdminAssignments.jsx')
-const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx')
+const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
 const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/paper.js')
 
 /* ========================================================================== */
 /* 路由与菜单：按对象分菜单                                                     */
@@ -100,7 +100,7 @@ test('新建试卷成功后直接进入试卷详情', () => {
 })
 
 test('试卷详情页是「一套题」的管理台：资料、题目、采分点入口', () => {
-  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx')
+  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
   assert.match(PAPER, /getPaper\(/, '试卷详情应调用 paper.get')
   assert.match(PAPER, /updatePaper\(/, '试卷详情应支持编辑试卷 / 给定资料')
   assert.match(PAPER, /createQuestion\(/, '试卷详情应在试卷内添加题目')
@@ -113,12 +113,12 @@ test('试卷详情页是「一套题」的管理台：资料、题目、采分�
 })
 
 test('试卷详情不接收材料在题目里：给定资料由试卷统一管理', () => {
-  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx')
+  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
   assert.ok(!/materialText: qForm|qForm\.materialText/.test(PAPER), '添加题目表单不应重复录入给定资料')
 })
 
 test('顺序是先录入题目，再提醒导入采分点（不在建题库前拦路）', () => {
-  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx')
+  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
   // 试卷页：有题目但未绑定采分点时，给出「下一步导入采分点」提醒与直达按钮
   assert.match(PAPER, /试卷库\/题目已就绪，下一步：导入本卷采分点/, '缺少录入题目后的采分点提醒')
   assert.match(PAPER, /unboundQuestions/, '应统计未绑定采分点的题目')
@@ -257,7 +257,7 @@ test('采分点管理顶部页签切换（Ant Design Tabs）：可复用 / 不�
 })
 
 test('学员通道返回作业时带上试卷的给定资料', () => {
-  const SERVER = read('functions/student-api/server.js')
+  const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
   assert.match(SERVER, /attachPaperMaterial/, '缺少试卷资料补全')
   assert.match(SERVER, /loadPaperRow/, '缺少试卷读取')
   assert.match(SERVER, /tableOf\('papers'\)/, '学员通道未查询试卷表')

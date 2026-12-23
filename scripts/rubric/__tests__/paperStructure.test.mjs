@@ -8,12 +8,12 @@ import {
   PAPER_DOC_CODES,
   validateForImport,
   validateStructuredPaper
-} from '../../../src/lib/paperDocImport.js'
+} from '../../../src/features/paper/paperDocImport.js'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
-const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'paperLayout.js'))
+const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'paper', 'docStandardize.js'))
 
 /* ------------------------------------------------------------------ */
 /* validateStructuredPaper：AI / 结构化结果走同一套底线校验              */

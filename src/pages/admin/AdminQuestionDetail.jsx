@@ -18,27 +18,7 @@ import InfoTip from '../../components/InfoTip.jsx'
 import { createAssignment, getQuestion, listClasses, listRubrics, updateQuestion } from '../../lib/api.js'
 import { QUESTION_TYPE_LABEL, QUESTION_TYPES } from '../../lib/constants.js'
 
-function pickList(data, keys) {
-  if (Array.isArray(data)) return data
-  if (data && typeof data === 'object') {
-    for (let i = 0; i < keys.length; i += 1) {
-      if (Array.isArray(data[keys[i]])) return data[keys[i]]
-    }
-  }
-  return []
-}
-
-function idOf(item) {
-  if (!item) return ''
-  return String(item._id || item.id || '')
-}
-
-function formatTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
+import { formatTime, idOf, pickList } from '../../features/admin/adminPaperView.js'
 
 export default function AdminQuestionDetail({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)

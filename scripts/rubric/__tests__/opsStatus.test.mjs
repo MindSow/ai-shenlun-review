@@ -11,17 +11,18 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API_INDEX = read('functions/api/index.js')
+const API_INDEX = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js')
+const OPS_SRC = read('functions/api/handlers/ops.js')
 const CLIENT_API = read('src/lib/api.js')
 const OPS_PAGE = read('src/pages/admin/AdminOps.jsx')
 const APP = read('src/App.jsx')
 const SHELL = read('src/components/AppShell.jsx')
 
 function opsHandlerBody() {
-  const start = API_INDEX.indexOf('async function handleOpsStatus')
-  const end = API_INDEX.indexOf('function validateRubricDocument', start)
+  const start = OPS_SRC.indexOf('async function handleOpsStatus')
+  const end = OPS_SRC.indexOf('async function countAdmins', start)
   assert.ok(start > 0 && end > start, '找不到 handleOpsStatus 或其后边界')
-  return API_INDEX.slice(start, end)
+  return OPS_SRC.slice(start, end)
 }
 
 test('ops.status 端点：已注册、仅管理员、只读（不写库、不重放写操作）', () => {
@@ -41,10 +42,10 @@ test('ops.status 端点：已注册、仅管理员、只读（不写库、不重
 })
 
 test('ops.status 覆盖关键表：试卷/题目/采分点/提交/审计/AI/班级/学员', () => {
-  const start = API_INDEX.indexOf('const OPS_TABLES')
+  const start = OPS_SRC.indexOf('const OPS_TABLES')
   assert.ok(start > 0, '缺少 OPS_TABLES 定义')
-  const end = API_INDEX.indexOf('])', start)
-  const list = API_INDEX.slice(start, end)
+  const end = OPS_SRC.indexOf('])', start)
+  const list = OPS_SRC.slice(start, end)
   for (const table of ['papers', 'questions', 'rubrics', 'assignments', 'submissions', 'reviews', 'classes', 'students', 'users', 'audit_logs', 'ai_usage']) {
     assert.ok(list.includes("'" + table + "'"), 'OPS_TABLES 缺少 ' + table)
   }

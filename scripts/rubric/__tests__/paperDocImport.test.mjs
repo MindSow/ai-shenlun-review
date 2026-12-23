@@ -22,7 +22,7 @@ import {
   validateForImport,
   wordLimitFromText,
   validateStructuredPaper
-} from '../../../src/lib/paperDocImport.js'
+} from '../../../src/features/paper/paperDocImport.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -467,7 +467,7 @@ test('文档录入唯一入口：上传原件（含 .pdf）进规则清洗成标
   const page = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminAssignments.jsx'), 'utf8')
   assert.match(page, /import AdminCleanPanel from '\.\/AdminCleanPanel\.jsx'/, '试卷库文档录入应使用清洗面板')
   assert.ok(!/AdminDocImportPanel/.test(page), '不再保留与清洗重叠的上传文档导入面板')
-  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(source, /extractPaperDocumentText/, '文档清洗应复用文档解析模块')
   assert.match(source, /PAPER_DOC_EXTENSIONS\.join\(','\)/, '文件选择按支持的扩展名过滤')
   assert.match(source, /<Upload[\s\S]{0,240}multiple/, '文件选择应使用 antd Upload 多选')
@@ -771,9 +771,9 @@ test('纯文本多题：「要求列表里 1. xxx」不会被拆成新题目', (
 })
 
 test('扫描版 PDF 无文字层时自动本机 OCR，OCR 文本直接进入清洗', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'lib', 'pdfOcr.js'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'features', 'imaging', 'pdfOcr.js'), 'utf8')
   assert.match(source, /text:\s*normalizedText/, 'OCR 结果应携带识别文字')
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /error\.code === 'PDF_NO_TEXT'/, '识别无文字层 PDF 后回退 OCR')
   assert.match(panel, /recognizeScannedPdfToText\(buffer/, '调用本机 OCR 识别扫描页')
   assert.match(panel, /progress: info\.text/, 'OCR 进度展示')
@@ -781,7 +781,7 @@ test('扫描版 PDF 无文字层时自动本机 OCR，OCR 文本直接进入清�
 })
 
 test('paperDocImport 模块导出接口齐全且不依赖 node:* 模块（浏览器可用）', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'lib', 'paperDocImport.js'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperDocImport.js'), 'utf8')
   assert.ok(!/from ['"]node:/.test(source), '浏览器端模块不得 import node:*')
   assert.ok(!/require\(/.test(source), '浏览器端模块不得使用 require')
   assert.match(source, /export function parsePaperDocument/)
@@ -925,14 +925,14 @@ test('.doc 兼容改名的 RTF / HTML / docx，且非法文件明确报 DOC_INVA
 })
 
 test('.doc 扩展名纳入支持范围，清洗面板按统一扩展名列表展示支持格式', async () => {
-  const { PAPER_DOC_EXTENSIONS } = await import('../../../src/lib/paperDocImport.js')
+  const { PAPER_DOC_EXTENSIONS } = await import('../../../src/features/paper/paperDocImport.js')
   assert.ok(PAPER_DOC_EXTENSIONS.includes('.doc'), '.doc 应在支持扩展名列表中')
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /支持 \{PAPER_DOC_EXTENSIONS\.join\(' \/ '\)\}/, '界面按统一扩展名列表展示支持格式')
 })
 
 test('pdfBrowser 用同源 ?url 资源提供 worker，不走 CDN', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'lib', 'pdfBrowser.js'), 'utf8')
+  const source = readFileSync(path.join(ROOT, 'src', 'features', 'imaging', 'pdfBrowser.js'), 'utf8')
   assert.match(source, /pdf\.worker\.min\.js\?url/, 'worker 应作为同源静态资源打包')
   assert.ok(!/https?:\/\//.test(source), '不得从外链/CDN 加载 worker')
 })

@@ -16,16 +16,16 @@ function read(rel) {
 const ocr = require(path.join(ROOT, 'functions', 'api', 'lib', 'ocr', 'index.js'))
 const vision = require(path.join(ROOT, 'functions', 'api', 'lib', 'ocr', 'vision.js'))
 const tesseract = require(path.join(ROOT, 'functions', 'api', 'lib', 'ocr', 'tesseract.js'))
-const registryLib = require(path.join(ROOT, 'functions', 'api', 'lib', 'modelRegistry.js'))
+const registryLib = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'model', 'modelRegistry.js'))
 
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/model.js')
 const CLIENT = read('src/lib/api.js')
-const SETTINGS = read('src/pages/admin/AdminSettings.jsx')
-const PDF_OCR = read('src/lib/pdfOcr.js')
-const ANSWER_OCR = read('src/lib/answerOcr.js')
+const SETTINGS = read('src/pages/admin/AdminSettings.jsx') + '\n' + read('src/features/admin/adminSettingsView.js')
+const PDF_OCR = read('src/features/imaging/pdfOcr.js')
+const ANSWER_OCR = read('src/features/imaging/answerOcr.js')
 const ANSWER_BOX = read('src/pages/student/StudentAnswerBox.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx')
-const CLEAN_PANEL = read('src/pages/admin/AdminCleanPanel.jsx')
+const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+const CLEAN_PANEL = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
 
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAR0lEQVR4nO3PAQ0AIAzAsPs3DS5OMloF25zPzOuAbYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6wzXGa67T4NcrOV+4nwAAAAASUVORK5CYII='
 
@@ -103,8 +103,10 @@ test('方案B视觉模型：内容提取兼容字符串/数组/代码块；未�
     (error) => error.code === 'OCR_VISION_NOT_CONFIGURED'
   )
   assert.ok(vision.TINY_PNG_DATA_URL.startsWith('data:image/png;base64,'))
-  assert.match(vision.recognizeWithVision.toString(), /chat\/completions|fetch\(endpoint/, '通过 OpenAI 兼容接口调用')
-  assert.match(vision.recognizeWithVision.toString(), /image_url/, '以多模态 image_url 发送图片')
+  assert.match(vision.recognizeWithVision.toString(), /requestVision\(endpoint, apiKey/, '通过 OpenAI 兼容接口调用')
+  assert.match(vision.readVisionMessage.toString(), /message/, '读取模型返回 message')
+  assert.match(read('functions/api/lib/ocr/vision.js'), /fetch\(endpoint,/, '通过 OpenAI 兼容接口调用')
+  assert.match(read('functions/api/lib/ocr/vision.js'), /image_url/, '以多模态 image_url 发送图片')
 })
 
 test('方案A：字库来自云函数依赖，本机 node_modules 可定位 4.0.0_best_int', () => {
@@ -120,7 +122,7 @@ test('方案A：字库来自云函数依赖，本机 node_modules 可定位 4.0.
 })
 
 test('OCR 运行时设置来自模型注册表绑定与 OCR 模式，不再读取旧版 OCR 配置行', () => {
-  const source = read('functions/api/index.js')
+  const source = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/model.js')
   assert.ok(!/ocrConfigLib|readOcrConfigRow/.test(source), '旧版 OCR 配置逻辑已移除')
   assert.ok(!existsSync(path.join(ROOT, 'functions', 'api', 'lib', 'ocrConfig.js')), '旧版 ocrConfig 模块已删除')
   assert.match(source, /async function readOcrRuntimeSettings\(\)[\s\S]{0,600}modelRegistryLib\.resolveOcrRuntime\(/)
@@ -161,7 +163,7 @@ test('前端接线：API 封装、应用设置模型管理页、扫描版 PDF �
   assert.match(ANSWER_OCR, /ocrRecognize\(\[list\[i\]\], \{ purpose: 'answer_image' \}\)/, '作答图片走云端 OCR')
   assert.match(ANSWER_BOX, /学员只上传图片并提交|学员只传图/, '学员只传图')
   assert.ok(!/recognizeAnswerImages|ocrRecognize/.test(ANSWER_BOX), '学员上传流程不调用 OCR')
-  assert.match(GRADE_PAGE, /recognizeAnswerImages\([\s\S]{0,140}answerPages\.map\(\(p\) => p\.image_data\)/, '老师端 AI 初批页仍可触发作答图片识别')
+  assert.match(GRADE_PAGE, /answerPages\.map\(async \(p\) =>[\s\S]{0,600}loadPageImage\(p\.page_id\)[\s\S]{0,300}cropAnswerImageRegion\(source, crop\)[\s\S]{0,220}recognizeAnswerImages\(\s*ocrImages,/, '老师端 AI 初批页仍可触发作答图片识别（整卷切分页按页取图并先按本题区域裁切）')
   assert.ok(!/本机 OCR/.test(GRADE_PAGE), '页面不再宣称本机 OCR')
   assert.ok(!/本机 OCR/.test(CLEAN_PANEL), '清洗页不再宣称本机 OCR')
 })

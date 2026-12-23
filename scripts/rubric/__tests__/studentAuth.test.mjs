@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const auth = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'studentAuth.js'))
+const auth = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'shared', 'backend', 'identity', 'studentAuth.js'))
 
 const {
   normalizePhoneSuffix,

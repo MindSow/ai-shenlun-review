@@ -18,13 +18,15 @@ import StatusBadge from '../components/StatusBadge.jsx'
 import InfoTip from '../components/InfoTip.jsx'
 import PaperReports from '../components/PaperReports.jsx'
 import { getPaperReport, getReview, getSubmission } from '../lib/api.js'
-import { buildPaperReports } from '../lib/report.js'
+import { loadPageImage } from '../features/imaging/pageImages.js'
+import { buildPaperReports } from '../features/report/reportTemplate.js'
+import { isPaperReportAnchor } from '../features/submission/paperSubmissionView.js'
 import {
   normalizeReviewPages,
   pageImageUrl,
   pickReviewRules as pickRules,
   unwrapReview
-} from '../lib/reviewSnapshot.js'
+} from '../features/review/reviewSnapshot.js'
 import {
   DIFF_ATTRIBUTION_LABEL,
   FINDING_STATUS_LABEL,
@@ -32,53 +34,14 @@ import {
   ROLES,
   canEnterCandidatePool
 } from '../lib/constants.js'
-
-function readText(source, keys) {
-  if (!source) return ''
-  for (let i = 0; i < keys.length; i += 1) {
-    const value = source[keys[i]]
-    if (typeof value === 'string' && value) return value
-    if (typeof value === 'number') return String(value)
-  }
-  return ''
-}
-
-function firstDefined(values) {
-  for (let i = 0; i < values.length; i += 1) {
-    const value = values[i]
-    if (value !== null && value !== undefined && value !== '') return value
-  }
-  return null
-}
-
-function display(value) {
-  if (value === null || value === undefined || value === '') return '—'
-  return String(value)
-}
-
-function rawTime(value) {
-  if (value && typeof value === 'object') {
-    if (value.$date) return value.$date
-    if (value.seconds) return value.seconds * 1000
-    if (value.time) return value.time
-  }
-  return value
-}
-
-function formatTime(value) {
-  const raw = rawTime(value)
-  if (!raw) return '—'
-  const date = new Date(raw)
-  if (Number.isNaN(date.getTime())) return String(raw)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-
-function formatConfidence(value) {
-  const n = Number(value)
-  if (!Number.isFinite(n)) return '—'
-  if (n >= 0 && n <= 1) return `${Math.round(n * 100)}%`
-  return String(n)
-}
+import {
+  readText,
+  firstDefined,
+  display,
+  rawTime,
+  formatTime,
+  formatConfidence
+} from '../features/report/reportViewPresentation.js'
 
 export default function ReportView({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
@@ -92,6 +55,34 @@ export default function ReportView({ route, me, onNavigate }) {
   const [reviewError, setReviewError] = useState(null)
   const [submission, setSubmission] = useState(null)
   const [pages, setPages] = useState([])
+  // 整卷父提交/报告页的页面只带 has_image 元数据：逐页按 page.image 懒加载图片用于批注展示
+  useEffect(() => {
+    const missing = pages.filter((page) => {
+      if (!page || pageImageUrl(page)) return false
+      return Boolean(page._id || page.id || page.page_id)
+    })
+    if (!missing.length) return undefined
+    let alive = true
+    missing.forEach((page) => {
+      const pageId = String(page._id || page.id || page.page_id)
+      loadPageImage(pageId)
+        .then((dataUrl) => {
+          if (!alive || !dataUrl) return
+          setPages((prev) =>
+            prev.map((item) => {
+              if (!item) return item
+              const key = String(item._id || item.id || item.page_id || '')
+              if (key !== pageId || pageImageUrl(item)) return item
+              return Object.assign({}, item, { image_url: dataUrl })
+            })
+          )
+        })
+        .catch(() => {})
+    })
+    return () => {
+      alive = false
+    }
+  }, [pages])
   const [reviewDoc, setReviewDoc] = useState(null)
   const [aiSnapshot, setAiSnapshot] = useState(null)
   const [teacherSnapshot, setTeacherSnapshot] = useState(null)
@@ -159,6 +150,7 @@ export default function ReportView({ route, me, onNavigate }) {
 
     // 标准化报告数据包：整卷（各题提交与老师确认快照）与单题（仅当前提交题目）分别读取；
     // 任一读取失败都不影响另一份与基础报告展示
+    const paperAnchor = isPaperReportAnchor(sub, null)
     let paperBuilt = null
     let questionBuilt = null
     let reportError = null
@@ -168,20 +160,26 @@ export default function ReportView({ route, me, onNavigate }) {
     } catch (error) {
       reportError = error
     }
-    try {
-      questionBuilt = buildPaperReports(
-        await getPaperReport(submissionId, { scope: 'question' })
-      )
-      setQuestionReport(questionBuilt)
-    } catch (error) {
-      if (!reportError) reportError = error
+    if (paperAnchor) {
+      // 整份提交（整卷上传按题切分）：批阅与报告都按整份试卷维度，只有整卷报告
+      setQuestionReport(null)
+      setReportScope('paper')
+    } else {
+      try {
+        questionBuilt = buildPaperReports(
+          await getPaperReport(submissionId, { scope: 'question' })
+        )
+        setQuestionReport(questionBuilt)
+      } catch (error) {
+        if (!reportError) reportError = error
+      }
+      if (!paperBuilt && !questionBuilt) setPaperReportError(reportError)
+      // 默认展示：显式要求单题则单题；否则整卷已确认优先；整卷未就绪时优先展示本题报告（含「待本题确认」提示）
+      if (initialScope === 'question' && questionBuilt) setReportScope('question')
+      else if (paperBuilt && paperBuilt.ready) setReportScope('paper')
+      else if (questionBuilt) setReportScope('question')
+      else setReportScope('paper')
     }
-    if (!paperBuilt && !questionBuilt) setPaperReportError(reportError)
-    // 默认展示：显式要求单题则单题；否则整卷已确认优先；整卷未就绪时优先展示本题报告（含「待本题确认」提示）
-    if (initialScope === 'question' && questionBuilt) setReportScope('question')
-    else if (paperBuilt && paperBuilt.ready) setReportScope('paper')
-    else if (questionBuilt) setReportScope('question')
-    else setReportScope('paper')
 
     setLoading(false)
   }, [signedIn, submissionId, initialScope])
@@ -214,6 +212,20 @@ export default function ReportView({ route, me, onNavigate }) {
     teacherSnapshot && teacherSnapshot.max_score
   ])
   const stateValue = submission && (submission.state || submission.status)
+  // 整份提交（整卷上传后按题切分）：报告维度只有整卷，不提供单题报告切换
+  const paperAnchor = isPaperReportAnchor(submission, null)
+  const paperReportScore = paperAnchor
+    ? firstDefined([
+        paperReport && paperReport.summary && paperReport.summary.totalScore,
+        paperReport && paperReport.meta && paperReport.meta.totalScore
+      ])
+    : null
+  const paperReportMax = paperAnchor
+    ? firstDefined([
+        paperReport && paperReport.summary && paperReport.summary.totalMax,
+        paperReport && paperReport.meta && paperReport.meta.totalMax
+      ])
+    : null
 
   const annotations = useMemo(() => buildAnnotations(finalRules), [finalRules])
   const unlocatedRules = useMemo(
@@ -304,17 +316,27 @@ export default function ReportView({ route, me, onNavigate }) {
         <div className="report-view__summary-head row">
           <div>
             <Typography.Title level={4} className="report-view__title">
-              {readText(submission, ['assignment_title', 'title', 'assignment_name']) || '未命名作业'}
+              {readText(submission, ['assignment_title', 'title', 'assignment_name', 'paper_title']) || '未命名作业'}
             </Typography.Title>
             <Typography.Paragraph type="secondary" className="muted report-view__meta">
               提交 ID：<span className="report-view__mono">{submissionId}</span>
               <span className="report-view__dot">·</span>
               <StatusBadge state={stateValue} />
+              {paperAnchor ? (
+                <>
+                  <span className="report-view__dot">·</span>
+                  <Tag color="purple">整份提交 · 整卷报告</Tag>
+                </>
+              ) : null}
             </Typography.Paragraph>
           </div>
           <div className="report-view__score">
-            <span className="report-view__score-value">{display(finalScore)}</span>
-            <span className="report-view__score-max">/ {display(maxScore)}</span>
+            <span className="report-view__score-value">
+              {display(paperReportScore !== null ? paperReportScore : finalScore)}
+            </span>
+            <span className="report-view__score-max">
+              / {display(paperReportMax !== null ? paperReportMax : maxScore)}
+            </span>
           </div>
         </div>
         <Typography.Paragraph type="secondary" className="muted report-view__note">
@@ -339,19 +361,30 @@ export default function ReportView({ route, me, onNavigate }) {
         <Segmented
           value={reportScope}
           onChange={(value) => setReportScope(value)}
-          options={[
-            {
-              label: `整卷报告${paperReport && paperReport.ready ? '' : '（待整卷确认）'}`,
-              value: 'paper'
-            },
-            {
-              label: `${questionReport && questionReport.ability && questionReport.ability.questions && questionReport.ability.questions[0] ? questionReport.ability.questions[0].noLabel : '本题'}报告${questionReport && questionReport.ready ? '' : '（待本题确认）'}`,
-              value: 'question'
-            }
-          ]}
+          options={
+            paperAnchor
+              ? [
+                  {
+                    label: `整卷报告${paperReport && paperReport.ready ? '' : '（待整卷各题确认）'}`,
+                    value: 'paper'
+                  }
+                ]
+              : [
+                  {
+                    label: `整卷报告${paperReport && paperReport.ready ? '' : '（待整卷确认）'}`,
+                    value: 'paper'
+                  },
+                  {
+                    label: `${questionReport && questionReport.ability && questionReport.ability.questions && questionReport.ability.questions[0] ? questionReport.ability.questions[0].noLabel : '本题'}报告${questionReport && questionReport.ready ? '' : '（待本题确认）'}`,
+                    value: 'question'
+                  }
+                ]
+          }
         />
         <Typography.Text type="secondary">
-          单题报告只读取本题老师确认结果；整卷报告需整卷各题均已完成老师确认。
+          {paperAnchor
+            ? '整份提交（整卷上传并按题切分）：全部题目完成老师终审后生成整卷报告（能力诊断报告 + 批改分析报告）。'
+            : '单题报告只读取本题老师确认结果；整卷报告需整卷各题均已完成老师确认。'}
         </Typography.Text>
       </Space>
 

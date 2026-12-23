@@ -7,7 +7,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 // grading.js 是 CommonJS 云函数模块，用绝对路径 require 避免相对基准错误
-const grading = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'grading.js'))
+const grading = require(path.join(HERE, '..', '..', '..', 'functions', 'api', 'lib', 'shared', 'backend', 'grading', 'engine.js'))
 
 const { locateEvidence, resolveFindings, validateFindings, extractJsonObject, getScoringEngine, buildGradingPrompt, FINDING_STATUS } = grading
 

@@ -7,7 +7,7 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { instantiateTemplate as instantiatePure } from '../../src/lib/rubricTemplate.js'
+import { instantiateTemplate as instantiatePure } from '../../src/features/rubric/rubricTemplate.js'
 
 export {
   TEMPLATE_CODES,
@@ -18,7 +18,7 @@ export {
   templateChecksum,
   validateTemplate,
   validateTemplateCatalog
-} from '../../src/lib/rubricTemplate.js'
+} from '../../src/features/rubric/rubricTemplate.js'
 
 let defaultTagRules = {}
 try {

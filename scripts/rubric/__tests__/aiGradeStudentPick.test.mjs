@@ -11,9 +11,9 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + read('functions/api/handlers/submission.js')
 const CLIENT = read('src/lib/api.js')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx')
+const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 const TEACHER_QUEUE = read('src/pages/teacher/TeacherQueue.jsx')
 
 test('后端 submission.list / submission.get 补全可读标签：学员（学号）/ 班级 / 试卷 / 题号 / 题目 / 采分点', () => {

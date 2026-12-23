@@ -24,10 +24,10 @@ function read(rel) {
  * 3. 学员不能越权（跨班、看他人提交、自己推进状态）。
  */
 
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js')
 const CLIENT = read('src/lib/api.js')
 const APP = read('src/App.jsx')
-const SERVER = read('functions/student-api/server.js')
+const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
 const RC = JSON.parse(read('cloudbaserc.json'))
 
 /* ========================================================================== */
@@ -81,12 +81,12 @@ test('HTTP 函数 package.json 不设 type:module（需 require 同目录逻辑�
 })
 
 test('两份 studentAuth 必须逐字一致（避免逻辑漂移）', () => {
-  const a = read('functions/api/lib/studentAuth.js')
-  const b = read('functions/student-api/lib/studentAuth.js')
+  const a = read('functions/api/lib/shared/backend/identity/studentAuth.js')
+  const b = read('functions/student-api/lib/shared/backend/identity/studentAuth.js')
   assert.equal(
     a,
     b,
-    'functions/student-api/lib/studentAuth.js 与 functions/api/lib/studentAuth.js 不一致：' +
+    'functions/student-api 与 functions/api 的 studentAuth 共享副本不一致：' +
       '改了其中一份必须同步另一份'
   )
 })

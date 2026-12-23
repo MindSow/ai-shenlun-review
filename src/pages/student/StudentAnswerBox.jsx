@@ -21,7 +21,7 @@ import InfoTip from '../../components/InfoTip.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import { addSubmissionPage, createSubmission, getSubmission, saveSubmissionAnswer, transition } from '../../lib/api.js'
 import { SUBMISSION_STATE, SUBMISSION_STATE_LABEL } from '../../lib/constants.js'
-import { compressAnswerImage } from '../../lib/answerImage.js'
+import { compressAnswerImage } from '../../features/imaging/answerImage.js'
 
 export const MAX_ANSWER_PAGES = 6
 

@@ -17,9 +17,15 @@ import LoadingBlock from '../../components/LoadingBlock.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import MaterialTabs from '../../components/MaterialTabs.jsx'
 import StudentAnswerBox from './StudentAnswerBox.jsx'
-import { listAssignments, readStudentToken } from '../../lib/api.js'
+import StudentPaperSubmit from './StudentPaperSubmit.jsx'
+import StudentPaperSlice from './StudentPaperSlice.jsx'
+import { getPaperSubmissionView, listAssignments, readStudentToken } from '../../lib/api.js'
 import { QUESTION_TYPE_LABEL } from '../../lib/constants.js'
-import { findStudentPaperGroup, submissionStateOf } from '../../lib/studentPaperView.js'
+import {
+  UNFILED_KEY,
+  findStudentPaperGroup,
+  submissionStateOf
+} from '../../lib/studentPaperView.js'
 
 function pickList(data, keys) {
   if (Array.isArray(data)) return data
@@ -53,6 +59,8 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
   const [state, setState] = useState({ loading: false, error: null, items: [] })
   // 卡片内上传/提交后即时更新该题状态（不改写后端返回，只覆盖展示）
   const [submissionOverrides, setSubmissionOverrides] = useState({})
+  // 整卷提交视图：父提交（整份提交草稿/已提交）+ 各题切分子提交与图片
+  const [paperView, setPaperView] = useState({ loading: false, error: null, data: null })
 
   const load = useCallback(async () => {
     setState({ loading: true, error: null, items: [] })
@@ -68,11 +76,26 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
     }
   }, [])
 
+  const loadPaperView = useCallback(async () => {
+    if (!paperKey || paperKey === UNFILED_KEY) {
+      setPaperView({ loading: false, error: null, data: null })
+      return
+    }
+    setPaperView((prev) => ({ loading: true, error: null, data: prev.data }))
+    try {
+      const data = await getPaperSubmissionView(paperKey)
+      setPaperView({ loading: false, error: null, data: data || null })
+    } catch (error) {
+      setPaperView({ loading: false, error, data: null })
+    }
+  }, [paperKey])
+
   useEffect(() => {
     if (!signedIn) return
     setSubmissionOverrides({})
     load()
-  }, [signedIn, load, paperKey])
+    loadPaperView()
+  }, [signedIn, load, loadPaperView, paperKey])
 
   if (!signedIn) {
     return <LoginRequired me={me} title="登录后查看试卷" />
@@ -87,6 +110,13 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
         .material_text ||
       ''
     : ''
+  // 整卷提交按题切分后：各题子提交与本题切片图片，加载到对应题目卡片内（待老师逐题 OCR 转写）
+  const paperChildren = paperView.data && Array.isArray(paperView.data.children) ? paperView.data.children : []
+  const paperChildByQuestion = {}
+  paperChildren.forEach((child) => {
+    const qid = child ? String(child.question_id || '') : ''
+    if (qid && !paperChildByQuestion[qid]) paperChildByQuestion[qid] = child
+  })
 
   return (
     <>
@@ -96,7 +126,7 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
             {group ? group.paperTitle : '试卷详情'}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            先阅读给定资料，再从第 1 题开始按题序作答
+            先阅读给定资料；可整份提交（只上传整卷图片，方向/题目归属/切分由系统自动处理），也可逐题提交
           </Typography.Text>
         </div>
         <Space className="page-head__extra">
@@ -106,7 +136,14 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
           >
             返回我的作业
           </Button>
-          <Button onClick={load}>刷新试卷</Button>
+          <Button
+            onClick={() => {
+              load()
+              loadPaperView()
+            }}
+          >
+            刷新试卷
+          </Button>
         </Space>
       </div>
 
@@ -154,10 +191,28 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
             )}
           </Card>
 
+          {paperKey && paperKey !== UNFILED_KEY ? (
+            <StudentPaperSubmit
+              paperKey={paperKey}
+              paperTitle={group.paperTitle}
+              fallbackQuestions={questions}
+              view={paperView.data}
+              loading={paperView.loading}
+              error={paperView.error}
+              onReload={loadPaperView}
+              onNavigate={onNavigate}
+            />
+          ) : null}
+
           {questions.map((item, index) => {
             const keyText = assignmentKeyOf(item, index)
             const override = submissionOverrides[keyText] || null
-            const stateValue = (override && override.state) || submissionStateOf(item)
+            const questionId = String(item.question_id || item.id || item._id || '')
+            const paperChild = paperChildByQuestion[questionId] || null
+            const stateValue =
+              (paperChild && String(paperChild.state || '')) ||
+              (override && override.state) ||
+              submissionStateOf(item)
             const questionNo = readText(item, ['question_no'])
             const title = readText(item, ['title', 'name', 'subject']) || '未命名题目'
             const stem = readText(item, ['stem', 'question_stem', 'prompt'])
@@ -213,16 +268,25 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
                   </div>
                 ) : null}
 
-                <StudentAnswerBox
-                  item={item}
-                  onSubmissionChange={(patch) =>
-                    setSubmissionOverrides((prev) =>
-                      Object.assign({}, prev, {
-                        [keyText]: Object.assign({}, prev[keyText] || {}, patch)
-                      })
-                    )
-                  }
-                />
+                {paperChild ? (
+                  <StudentPaperSlice child={paperChild} />
+                ) : (
+                  <StudentAnswerBox
+                    item={item}
+                    onSubmissionChange={(patch) =>
+                      setSubmissionOverrides((prev) =>
+                        Object.assign({}, prev, {
+                          [keyText]: Object.assign({}, prev[keyText] || {}, patch)
+                        })
+                      )
+                    }
+                  />
+                )}
+                {paperChild && paperView.data && String((paperView.data.parent || {}).state || '') === 'draft' ? (
+                  <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
+                    本题图片来自整卷切分草稿；上传完整卷图片后，请在页面上方「整份提交」里保存切分并提交整卷。
+                  </Typography.Paragraph>
+                ) : null}
               </Card>
             )
           })}

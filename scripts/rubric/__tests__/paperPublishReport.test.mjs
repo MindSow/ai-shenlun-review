@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildPaperReports } from '../../../src/lib/report.js'
+import { buildPaperReports } from '../../../src/features/report/reportTemplate.js'
 import { hasReport, SUBMISSION_STATE } from '../../../src/lib/constants.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -13,20 +13,20 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API = read('functions/api/index.js')
-const STUDENT_SERVER = read('functions/student-api/server.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js') + '\n' + read('functions/api/handlers/submission.js') + '\n' + read('functions/api/handlers/paper.js')
+const STUDENT_SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
 const CLIENT = read('src/lib/api.js')
-const PAPER_DETAIL = read('src/pages/admin/AdminPaperDetail.jsx')
-const QUESTION_DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx')
+const PAPER_DETAIL = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
+const QUESTION_DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
-const PAPER_REPORTS = read('src/components/PaperReports.jsx')
+const PAPER_REPORTS = read('src/components/PaperReports.jsx') + '\n' + read('src/features/report/paperReportsView.jsx')
 const STUDENT_REPORTS = read('src/pages/student/StudentReports.jsx')
 const TEACHER_REVIEW = read('src/pages/teacher/TeacherReview.jsx')
 
 test('发题按试卷维度：后端 assignment.create 支持 paper_id 整套发布', () => {
   const start = API.indexOf('async function handlePaperAssignmentCreate')
   assert.ok(start > 0, '缺少整套发布处理函数 handlePaperAssignmentCreate')
-  const end = API.indexOf('/* ========================================================================== */\n/* assignment.list', start)
+  const end = API.indexOf('async function handleAssignmentList', start)
   assert.ok(end > start, '找不到整套发布函数结束位置')
   const body = API.slice(start, end)
 
@@ -71,7 +71,8 @@ test('题目详情保留单题补发，并引导回试卷详情整套发布', ()
 })
 
 test('学员作业/报告列表：发布记录带 paper_id 与题目/试卷标题', () => {
-  assert.match(STUDENT_SERVER, /paper_id: String\(aData\.paper_id \|\| qData\.paper_id \|\| ''\)/, 'mergeForStudent 补 paper_id')
+  assert.match(read('shared/backend/submission/assignmentMerge.js'), /paper_id: String\(aData\.paper_id \|\| qData\.paper_id \|\| ''\)/, 'mergeForStudent 补 paper_id（共享合并投影内核）')
+  assert.match(STUDENT_SERVER, /const merged = assignmentMerge\.mergeForStudent\(assignmentRow, questionRow\)/, '学员端合并委托共享内核')
   const listStart = STUDENT_SERVER.indexOf('async function actionSubmissionList')
   const listEnd = STUDENT_SERVER.indexOf('async function actionSubmissionGet', listStart)
   const listBody = STUDENT_SERVER.slice(listStart, listEnd)

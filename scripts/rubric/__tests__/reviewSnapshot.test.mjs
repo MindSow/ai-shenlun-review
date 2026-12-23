@@ -9,7 +9,7 @@ import {
   pageImageUrl,
   pickReviewRules,
   unwrapReview
-} from '../../../src/lib/reviewSnapshot.js'
+} from '../../../src/features/review/reviewSnapshot.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -18,8 +18,8 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API = read('functions/api/index.js')
-const SERVER = read('functions/student-api/server.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/submission.js') + '\n' + read('functions/api/handlers/paper.js')
+const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
 const TEACHER_REVIEW = read('src/pages/teacher/TeacherReview.jsx')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
 
@@ -105,7 +105,7 @@ test('后端 review.get 顶层返回 ai_snapshot / teacher_snapshot（兼容 rev
 })
 
 test('审核工作台与报告页改用统一归一函数，不再只认 review 顶层/rules/image_url', () => {
-  assert.match(TEACHER_REVIEW, /import \{[\s\S]{0,140}normalizeReviewPages,[\s\S]{0,80}pageImageUrl,[\s\S]{0,80}pickReviewRules,[\s\S]{0,80}unwrapReview[\s\S]{0,60}from '\.\.\/\.\.\/lib\/reviewSnapshot\.js'/, '审核工作台引入统一归一')
+  assert.match(TEACHER_REVIEW, /import \{[\s\S]{0,140}normalizeReviewPages,[\s\S]{0,80}pageImageUrl,[\s\S]{0,80}pickReviewRules,[\s\S]{0,80}unwrapReview[\s\S]{0,60}from '\.\.\/\.\.\/features\/review\/reviewSnapshot\.js'/, '审核工作台引入统一归一')
   assert.match(TEACHER_REVIEW, /setPages\(normalizeReviewPages\(pageList\)\)/, '作答页补 image_url')
   assert.match(TEACHER_REVIEW, /const doc = unwrapReview\(reviewData\)/, '解包 review.get')
   assert.match(TEACHER_REVIEW, /pickReviewRules\(snapshots\.ai\)/, 'AI 规则从 findings/score_lines 归一读取')
@@ -113,7 +113,7 @@ test('审核工作台与报告页改用统一归一函数，不再只认 review 
   assert.match(TEACHER_REVIEW, /stateValue === SUBMISSION_STATE\.INITIAL_DONE \|\|[\s\S]{0,120}SUBMISSION_STATE\.MANUAL_PENDING/, '从已初批/待人工进入时先推进到待审核')
   assert.match(TEACHER_REVIEW, /await transition\(submissionId, SUBMISSION_STATE\.PENDING_REVIEW,/, '保存终审前经状态机进入待审核（不跳步）')
 
-  assert.match(REPORT_VIEW, /import \{[\s\S]{0,140}normalizeReviewPages,[\s\S]{0,80}pageImageUrl,[\s\S]{0,80}pickReviewRules as pickRules,[\s\S]{0,80}unwrapReview[\s\S]{0,60}from '\.\.\/lib\/reviewSnapshot\.js'/, '报告页引入统一归一')
+  assert.match(REPORT_VIEW, /import \{[\s\S]{0,140}normalizeReviewPages,[\s\S]{0,80}pageImageUrl,[\s\S]{0,80}pickReviewRules as pickRules,[\s\S]{0,80}unwrapReview[\s\S]{0,60}from '\.\.\/features\/review\/reviewSnapshot\.js'/, '报告页引入统一归一')
   assert.match(REPORT_VIEW, /setPages\(normalizeReviewPages\(pageList\)\)/, '报告页作答页补 image_url')
   assert.match(REPORT_VIEW, /const doc = unwrapReview\(reviewData\)/, '报告页解包 review.get')
 })
@@ -134,7 +134,7 @@ test('学员通道新增 review.get：仅本人提交可读，且无需登录以
 
 const { createRequire } = await import('node:module')
 const requireCjs = createRequire(import.meta.url)
-const reviewDiff = requireCjs(path.join(ROOT, 'functions', 'api', 'lib', 'reviewDiff.js'))
+const reviewDiff = requireCjs(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'review', 'reviewDiff.js'))
 
 function teacherFromAi(aiSnapshot) {
   // 与审核工作台 buildTeacherRules 的无改动输出一致：status/score 沿用 AI 快照
@@ -179,6 +179,6 @@ test('reviewDiff：旧格式 rules 快照与 findings 快照均可比较；回�
   const legacyAi = { rules: [{ code: 'K1', status: 'appeared', score: 2 }] }
   const teacher = { rules: [{ code: 'K1', status: 'appeared', score: 2 }] }
   assert.deepEqual(reviewDiff.computeDiff(legacyAi, teacher), [])
-  assert.match(API, /require\('\.\/lib\/reviewDiff'\)/, '后端差异计算改用共享模块')
+  assert.match(API, /const reviewDiff = require\('\.\/modules\/review'\)/, '后端差异计算经领域模块引用共享模块')
   assert.match(API, /reviewDiff\.computeDiff\(aiSnapshot, teacherSnapshot\)/, 'review.save 使用共享 computeDiff')
 })

@@ -1,125 +1,32 @@
 'use strict'
 
 /**
- * 云端 OCR 独立模块（方案A + 方案B）。
+ * 云端 OCR 独立模块（方案A 本地 Tesseract + 方案B 视觉模型）的 provider 编排。
  *
- * 所有需要 OCR 的业务统一走这里：
- * - 清洗评分标准/试卷时的图片版 PDF（前端渲染页面为 data URL 后调 ocr.recognize，purpose='rubric_pdf'）
- * - 学员上传的答题图片（老师在 AI 初批页触发，purpose='answer_image'）
- *
- * 方案：
- * - A: tesseract.js + chi_sim 字库，随云函数运行（免密钥）；
- * - B: OpenAI 兼容视觉模型 / 第三方 OCR 接口（服务端配置 endpoint/model/key）。
- *
- * 本模块不直接读写数据库、不含密钥：配置由调用方解析后传入 settings；
- * 只做图片校验、方案选择/兜底、文字归一与结果聚合，便于单独测试。
+ * 纯逻辑（data URL 校验、文本归一、作答回排、方案选择链、常量）在共享内核
+ * shared/backend/imaging/ocrText.js（经 lib/shared 同步，单一实现）；
+ * 本文件只保留：默认 provider 装配与 recognizeImages 的识别/兜底/低质量护栏编排。
  */
 
-const PROVIDER_TESSERACT = 'tesseract'
-const PROVIDER_VISION = 'vision'
-const OCR_PURPOSES = Object.freeze(['answer_image', 'rubric_pdf', 'general'])
-const MAX_IMAGES_PER_REQUEST = 3
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024
-const ALLOWED_MIME = Object.freeze(['image/jpeg', 'image/png', 'image/webp'])
+const sharedOcrText = require('../shared/backend/imaging/ocrText')
 
-function ocrError(code, message, detail) {
-  const err = new Error(message)
-  err.code = code
-  err.detail = detail || null
-  return err
-}
-
-/** 校验并解析图片 data URL（只接受 png/jpeg/webp，限量 3MB base64 解码后大小） */
-function parseImageDataUrl(dataUrl) {
-  const raw = typeof dataUrl === 'string' ? dataUrl.trim() : ''
-  const match = raw.match(/^data:(image\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i)
-  if (!match) {
-    throw ocrError('OCR_INVALID_IMAGE', '图片必须是 data:image/(jpeg|png|webp);base64,... 格式')
-  }
-  const mime = match[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : match[1].toLowerCase()
-  if (ALLOWED_MIME.indexOf(mime) === -1) {
-    throw ocrError('OCR_INVALID_IMAGE', '仅支持 JPEG / PNG / WebP 图片', { mime })
-  }
-  const base64 = match[2].replace(/\s+/g, '')
-  if (!base64) throw ocrError('OCR_INVALID_IMAGE', '图片内容为空')
-  const estimatedBytes = Math.floor((base64.length * 3) / 4)
-  if (estimatedBytes > MAX_IMAGE_BYTES) {
-    throw ocrError('OCR_IMAGE_TOO_LARGE', '单张图片过大（上限约 3MB），请压缩后重试', {
-      bytes: estimatedBytes,
-      max: MAX_IMAGE_BYTES
-    })
-  }
-  return {
-    dataUrl: 'data:' + mime + ';base64,' + base64,
-    mime,
-    buffer: Buffer.from(base64, 'base64')
-  }
-}
-
-/** 归一 OCR 文本：去掉中文字符之间的空格、压缩多余空行、去除行尾空格（保留段落换行） */
-function normalizeOcrText(input) {
-  const raw = typeof input === 'string' ? input : String(input || '')
-  const lines = raw
-    .replace(/\r\n?/g, '\n')
-    .split('\n')
-    .map((line) => {
-      let text = line.replace(/[\t ]+/g, ' ').trim()
-      // 反复去掉中文/中文标点之间的单空格（Tesseract 常见现象），保留英文单词间空格
-      for (let i = 0; i < 4; i += 1) {
-        const next = text.replace(/([\u4e00-\u9fff\uff00-\uffef\u3000-\u303f])\s+([\u4e00-\u9fff\uff00-\uffef\u3000-\u303f])/g, '$1$2')
-        if (next === text) break
-        text = next
-      }
-      return text
-    })
-  const compacted = []
-  let previousBlank = false
-  lines.forEach((line) => {
-    if (!line) {
-      // 连续空行折叠为一个空行（最多保留一个段落间隔）
-      if (!previousBlank) compacted.push('')
-      previousBlank = true
-    } else {
-      previousBlank = false
-      compacted.push(line)
-    }
-  })
-  return compacted.join('\n').trim()
-}
-
-/**
- * 方案选择顺序：
- * - 明确指定 tesseract / vision → 只用指定方案；
- * - auto：答题图片（常见手写）若方案B可用则先B后A兜底；印刷体/PDF 先A后B兜底。
- */
-function chooseOcrProviderChain(purpose, settings) {
-  const safe = settings && typeof settings === 'object' ? settings : {}
-  const mode = safe.mode === 'tesseract' || safe.mode === 'vision' ? safe.mode : 'auto'
-  const visionReady = Boolean(
-    safe.vision && safe.vision.endpoint && safe.vision.model && safe.vision.apiKey
-  )
-  if (mode === 'tesseract') return [PROVIDER_TESSERACT]
-  if (mode === 'vision') {
-    if (!visionReady) {
-      throw ocrError(
-        'OCR_VISION_NOT_CONFIGURED',
-        '当前 OCR 方案设置为方案B，但尚未配置视觉模型接口/模型/密钥，请管理员在「应用设置」配置，或切换为自动/方案A'
-      )
-    }
-    return [PROVIDER_VISION]
-  }
-  const wantsVisionFirst = purpose === 'answer_image'
-  if (visionReady) {
-    return wantsVisionFirst
-      ? [PROVIDER_VISION, PROVIDER_TESSERACT]
-      : [PROVIDER_TESSERACT, PROVIDER_VISION]
-  }
-  return [PROVIDER_TESSERACT]
-}
-
-function providerLabel(name) {
-  return name === PROVIDER_VISION ? '方案B（视觉模型）' : '方案A（云函数 Tesseract）'
-}
+const {
+  PROVIDER_TESSERACT,
+  PROVIDER_VISION,
+  OCR_PURPOSES,
+  MAX_IMAGES_PER_REQUEST,
+  MAX_IMAGE_BYTES,
+  ALLOWED_MIME,
+  OCR_ANSWER_LOW_YIELD_CHARS,
+  OCR_TESSERACT_LOW_CONFIDENCE,
+  OCR_PARAGRAPH_MARKER_RE,
+  ocrError,
+  parseImageDataUrl,
+  normalizeOcrText,
+  reflowAnswerOcrText,
+  chooseOcrProviderChain,
+  providerLabel
+} = sharedOcrText
 
 function defaultProviders() {
   return {
@@ -161,6 +68,8 @@ async function recognizeImages(dataUrls, options) {
     const parsed = parsedImages[i]
     let pageText = ''
     let pageProvider = ''
+    let pageConfidence = null
+    let pageTruncated = false
     let lastError = null
     for (let c = 0; c < chain.length; c += 1) {
       const name = chain[c]
@@ -172,20 +81,62 @@ async function recognizeImages(dataUrls, options) {
       }
       try {
         const result = await fn(parsed, { settings, purpose, timeoutMs })
-        const text = normalizeOcrText(result && result.text)
+        const normalized = normalizeOcrText(result && result.text)
+        const text = purpose === 'answer_image' ? reflowAnswerOcrText(normalized) : normalized
         if (text) {
-          pageText = text
-          pageProvider = name
-          break
+          const meaningful = text.replace(/\s+/g, '').length
+          const truncated = Boolean(result && result.truncated)
+          const confidenceRaw = Number(result && result.confidence)
+          const confidence = Number.isFinite(confidenceRaw) ? confidenceRaw : null
+
+          if (name === PROVIDER_VISION) {
+            // 视觉模型识别质量远高于手写 Tesseract：有结果就采用，不让另一方案更长但更差的结果覆盖
+            pageText = text
+            pageProvider = name
+            pageConfidence = null
+            pageTruncated = truncated
+            if (truncated) {
+              warnings.push(`第 ${i + 1} 张：方案B输出被长度上限截断，可能漏行，请对照原图核对`)
+            }
+            break
+          }
+
+          // Tesseract 结果：若字数过少/被截断且还有视觉模型可试，则继续用下一方案复核（视觉成功会直接替换）
+          const lowYield =
+            purpose === 'answer_image' &&
+            (meaningful < OCR_ANSWER_LOW_YIELD_CHARS || truncated) &&
+            c + 1 < chain.length &&
+            Date.now() - startedAt < 24000
+          if (!pageText || (pageProvider === PROVIDER_TESSERACT && text.length > pageText.length)) {
+            pageText = text
+            pageProvider = name
+            pageConfidence = confidence
+            pageTruncated = truncated
+          }
+          if (!lowYield) break
+          warnings.push(
+            truncated
+              ? `第 ${i + 1} 张：${providerLabel(name)}输出被长度上限截断，已用另一方案复核`
+              : `第 ${i + 1} 张：${providerLabel(name)}识别字数较少（${meaningful} 字），已用另一方案复核`
+          )
+          continue
         }
         lastError = ocrError('OCR_EMPTY', providerLabel(name) + '未识别出文字')
-        warnings.push(`第 ${i + 1} 张：${lastError.message}`)
+        warnings.push(
+          `第 ${i + 1} 张：${providerLabel(name)}未识别出文字（OCR_EMPTY）`
+        )
       } catch (error) {
         lastError =
           error && error.code
             ? error
             : ocrError('OCR_PROVIDER_FAILED', providerLabel(name) + '识别失败：' + ((error && error.message) || error))
-        warnings.push(`第 ${i + 1} 张：${providerLabel(name)}失败（${lastError.code || 'OCR_FAILED'}）`)
+        warnings.push(
+          `第 ${i + 1} 张：${providerLabel(name)}失败（${lastError.code || 'OCR_FAILED'}` +
+            (lastError.code === 'OCR_EMPTY' && lastError.message ? '：' + lastError.message : '') +
+            '）'
+        )
+        // 已耗时接近函数预算时不再尝试下一方案，避免整个 OCR 请求超时无返回
+        if (Date.now() - startedAt > 45000) break
       }
     }
 
@@ -194,7 +145,9 @@ async function recognizeImages(dataUrls, options) {
         page: i + 1,
         chain: chain.slice(),
         warnings: warnings.slice(),
-        last_error: lastError ? { code: lastError.code, message: lastError.message } : null
+        last_error: lastError
+          ? { code: lastError.code, message: lastError.message, detail: lastError.detail || null }
+          : null
       }
       throw ocrError(
         'OCR_FAILED',
@@ -204,8 +157,45 @@ async function recognizeImages(dataUrls, options) {
       )
     }
 
+    // 作答图片落到 Tesseract 且置信度不足：手写内容会被识别成乱字，宁可明确报错让老师手工录入/修配置，
+    // 也不把垃圾文本写进作答文本（会用错误文字去 AI 初批）。置信度未知（如供应方未上报）时保留兜底文本并警告。
+    if (
+      pageProvider === PROVIDER_TESSERACT &&
+      purpose === 'answer_image' &&
+      pageConfidence !== null &&
+      pageConfidence < OCR_TESSERACT_LOW_CONFIDENCE
+    ) {
+      throw ocrError(
+        'OCR_LOW_QUALITY',
+        `第 ${i + 1} 张图片手写识别置信度过低（${Math.round(pageConfidence)}%），结果不可靠：` +
+          '请在「应用设置」绑定可用的视觉模型（方案B）后重试，或由老师对照原图手工录入作答文本',
+        {
+          page: i + 1,
+          provider: pageProvider,
+          confidence: pageConfidence,
+          threshold: OCR_TESSERACT_LOW_CONFIDENCE,
+          warnings: warnings.slice(),
+          preview: pageText.slice(0, 120)
+        }
+      )
+    }
+    if (
+      pageProvider === PROVIDER_TESSERACT &&
+      purpose === 'answer_image' &&
+      pageConfidence === null
+    ) {
+      warnings.push(
+        `第 ${i + 1} 张：已退回方案A（云函数 Tesseract）识别手写且置信度未知，结果可能失真，请对照原图核对`
+      )
+    }
     if (usedProviders.indexOf(pageProvider) === -1) usedProviders.push(pageProvider)
-    pages.push({ page_no: i + 1, text: pageText, provider: pageProvider })
+    pages.push({
+      page_no: i + 1,
+      text: pageText,
+      provider: pageProvider,
+      confidence: pageConfidence,
+      truncated: pageTruncated
+    })
   }
 
   return {
@@ -221,11 +211,15 @@ module.exports = {
   PROVIDER_TESSERACT,
   PROVIDER_VISION,
   OCR_PURPOSES,
+  OCR_PARAGRAPH_MARKER_RE,
+  OCR_ANSWER_LOW_YIELD_CHARS,
+  OCR_TESSERACT_LOW_CONFIDENCE,
   MAX_IMAGES_PER_REQUEST,
   MAX_IMAGE_BYTES,
   ALLOWED_MIME,
   parseImageDataUrl,
   normalizeOcrText,
+  reflowAnswerOcrText,
   chooseOcrProviderChain,
   recognizeImages
 }

@@ -330,7 +330,7 @@ export default function AppShell({
             {!collapsed ? (
               <>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  申论批改 · v0.1.127
+                  申论批改 · v0.1.178
                 </Typography.Text>
                 {hasCustomOrder ? (
                   <Button

@@ -905,3 +905,272 @@ textarea {
   background: var(--c-primary);
   border-radius: 999px;
 }
+
+/* ------------------------------ 审核工作台：两栏（原文批注 + 老师修改） ------------------------------ */
+.teacher-review__layout {
+  align-items: start;
+}
+.teacher-review__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.teacher-review__layout .teacher-review__panel {
+  position: static;
+  min-width: 0;
+}
+.teacher-review__overview-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.teacher-review__overview-head .teacher-review__sidebar-title {
+  margin: 0;
+}
+.teacher-review__progress {
+  margin-left: auto;
+  font-size: 12.5px;
+}
+.teacher-review__facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 10px;
+  margin: 8px 0 4px;
+  font-size: 12.5px;
+}
+.teacher-review__facts dt {
+  color: var(--c-text-2);
+}
+.teacher-review__facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.teacher-review__shortcuts {
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+.teacher-review__ops-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.teacher-review__score-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+.teacher-review__score-value {
+  font-size: 22px;
+  line-height: 1.1;
+}
+.teacher-review__rule {
+  border: 1px solid var(--c-border, #e5e7eb);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.teacher-review__rule--active {
+  border-color: #4f7cff;
+  box-shadow: 0 0 0 2px rgba(79, 124, 255, 0.12);
+}
+.teacher-review__rule-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.teacher-review__rule-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.teacher-review__rule-criterion {
+  flex: 1 1 140px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--c-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  cursor: help;
+}
+.teacher-review__reason-icon {
+  flex: none;
+  margin-top: 2px;
+  font-size: 16px;
+  color: #1677ff;
+  cursor: help;
+}
+.teacher-review__reason-icon:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+.teacher-review__rule-meta {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 6px 0;
+}
+.teacher-review__actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+@media (max-width: 1100px) {
+  .teacher-review__layout.review {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+/* 审核工作台：两栏——左侧提交概览常驻，右侧上方原文批注、下方老师修改 */
+.teacher-review__layout {
+  align-items: start;
+}
+.teacher-review__layout > .teacher-review__sidebar {
+  position: sticky;
+  top: 12px;
+}
+.teacher-review__layout .teacher-review__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.teacher-review__layout .teacher-review__panel {
+  position: static;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .teacher-review__layout.review {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .teacher-review__layout > .teacher-review__sidebar {
+    position: static;
+  }
+}
+
+/* 老师修改规则卡片：AI 批阅理由正文展示；评分标准收进图标悬浮 */
+.teacher-review__rule-ai-reason {
+  margin: 2px 0 6px;
+  font-size: 12.5px;
+  color: var(--c-text-2);
+  line-height: 1.55;
+  word-break: break-word;
+}
+.teacher-review__criterion-icon {
+  flex: none;
+  margin-top: 2px;
+  font-size: 16px;
+  color: #1677ff;
+  cursor: help;
+}
+.teacher-review__criterion-icon:focus-visible {
+  outline: 2px solid #1677ff;
+  outline-offset: 2px;
+  border-radius: 50%;
+}
+
+/* 学员整份提交：整卷图片按题切分与各题切片展示 */
+.student-paper__pages,
+.student-paper__slice-pages,
+.teacher-paper-review__pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 12px;
+  margin-top: 8px;
+}
+.student-paper__page,
+.student-paper__slice-page,
+.teacher-paper-review__page {
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 8px;
+  background: #fafafa;
+  min-width: 0;
+}
+.student-paper__page-img,
+.student-paper__slice-img,
+.teacher-paper-review__page img {
+  display: block;
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+  margin-bottom: 6px;
+}
+.student-paper__slice {
+  border-top: 1px dashed #e8e8e8;
+  margin-top: 12px;
+  padding-top: 12px;
+}
+.student-paper__slice-page {
+  background: #fff;
+}
+.teacher-paper-review__page img {
+  max-height: 260px;
+}
+@media (max-width: 640px) {
+  .student-paper__pages,
+  .student-paper__slice-pages,
+  .teacher-paper-review__pages {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  }
+}
+
+/* 整卷上传编辑：旋转/裁剪去水印/一图多题按题裁切 */
+.student-paper__editor {
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+}
+.student-paper__page-card {
+  display: flex;
+  flex-direction: column;
+}
+.student-paper__trim-preview,
+.student-paper__trim-preview .cropped-answer-image {
+  max-height: 180px;
+  margin-bottom: 6px;
+}
+.student-paper__trim-panel {
+  border: 1px solid #ffe58f;
+  background: #fffbe6;
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+.student-paper__trim-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.student-paper__trim-row .ant-slider {
+  margin: 4px 0;
+}
+.student-paper__per-question {
+  margin-top: 8px;
+  border-top: 1px dashed #e8e8e8;
+  padding-top: 8px;
+}
+.student-paper__per-question-item {
+  margin-bottom: 6px;
+}
+.student-paper__question-crop {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+  border-radius: 6px;
+  padding: 8px;
+  margin-top: 4px;
+}
+.cropped-answer-image img {
+  user-select: none;
+}

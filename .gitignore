@@ -18,3 +18,9 @@ cloudbase-release.json
 
 # 内部交接文档（含部署记录，按需保留在私有仓库）
 HANDOFF.md
+
+# CI 暂存目录与打包产物
+cloud-stage/
+cloud-files.txt
+zip-entries.txt
+ai-shenlun-review-deploy.zip

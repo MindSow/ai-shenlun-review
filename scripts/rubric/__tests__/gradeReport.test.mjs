@@ -13,12 +13,12 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const reportLib = require(path.join(ROOT, 'functions', 'api', 'lib', 'gradeReport.js'))
+const reportLib = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'report', 'gradeReport.js'))
 
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js')
 const CLIENT = read('src/lib/api.js')
-const PANEL = read('src/components/GradeReportPanel.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx')
+const PANEL = read('src/components/GradeReportPanel.jsx') + '\n' + read('src/features/report/gradeReportView.js')
+const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 
 function makeBase() {
   return {
@@ -242,7 +242,7 @@ test('后端接线：report.grade.generate 仅老师/管理员、只读不写库
   assert.match(loadBody, /isPurgedRubricRow/, '墓碑版本不可用')
   assert.match(loadBody, /rubric_version/, '回退题目绑定版本')
 
-  const libSrc = read('functions/api/lib/gradeReport.js')
+  const libSrc = read('functions/api/lib/shared/backend/report/gradeReport.js')
   assert.match(libSrc, /本模块不写数据库/, '纯逻辑模块声明无写库')
   assert.ok(!/require\(('|")(node:|@cloudbase|\.\.?\/)/.test(libSrc), '报告模块不依赖 SDK/其它模块，可直接单测')
   assert.match(libSrc, /不重新判分/, '报告模块不重新判分')

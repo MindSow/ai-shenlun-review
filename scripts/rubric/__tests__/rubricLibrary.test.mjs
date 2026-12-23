@@ -12,7 +12,7 @@ function read(rel) {
 }
 
 const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
-const API = read('functions/api/index.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js')
 
 test('采分点库不再内置样例/内置真题题库：数据文件与页面入口一并移除', () => {
   assert.equal(existsSync(path.join(ROOT, 'src', 'data', 'rubricLibrary.json')), false, '内置真题采分点数据应已移除')
@@ -65,7 +65,7 @@ test('rubric.import 记录来源并写审计，rubric.list 返回来源/规则�
 })
 
 test('清洗标准包入库路径：确认规则后 importRubric 写库并在建题时直接绑定版本', () => {
-  const clean = read('src/pages/admin/AdminCleanPanel.jsx')
+  const clean = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(clean, /importRubric\(\{ rubric: built\.rubric, source: 'pack_clean' \}\)/, '清洗入库应带来源 pack_clean')
   assert.match(
     clean,

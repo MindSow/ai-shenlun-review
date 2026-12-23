@@ -4,12 +4,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
-import { normalizePaperPack, validatePaperPack, PACK_CODES } from '../../../src/lib/paperPack.js'
+import { normalizePaperPack, validatePaperPack, PACK_CODES } from '../../../src/features/paper/paperPack.js'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
-const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'paperLayout.js'))
+const paperLayout = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'paper', 'docStandardize.js'))
 
 const DOC_PAPER = {
   name: '2024山东申论A卷-题本.pdf',
@@ -101,7 +101,7 @@ test('buildStandardizePrompt：含归类要求、防编造/不猜分值/不生�
 })
 
 test('综合清洗逐题整理：AI 返回不可解析结构时自动重试一次，仍失败才记空采分点并注明重试次数', () => {
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /async function requestQuestionDetailWithRetry\(docs, set, roles, skeleton\)/, '应有单题整理带重试的封装')
   assert.match(panel, /function isRetriableQuestionAiError\(error\)/, '应区分可重试的 AI 输出结构错误')
   assert.match(panel, /code === 'AI_BAD_RESPONSE' \|\| code === 'AI_EMPTY_PACK'/, '仅在 AI 返回无法解析/空结构时自动重试')
@@ -181,7 +181,7 @@ test('字数要求为区间时取上限：outline 漏填时从原文兜底并留
   assert.equal(paperLayout.wordLimitUpperFromText('不少于 1000 字'), null)
   assert.equal(paperLayout.wordLimitUpperFromText('2024—2025 年'), null, '不得把年份区间误当字数')
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /wordLimitFromText/, '前端综合清洗也应对 outline 漏填的字数上限做原文兜底')
   assert.match(panel, /skeletonWordLimit/, '骨架组装时应先判空再兜底')
 })
@@ -691,7 +691,7 @@ test('标准类目对齐：题型/子类/要素/材料范围/应用文四要素�
 })
 
 test('paper.standardize 端点接线：仅管理员/老师、校验文档列表、四步模式、截断给出可操作提示、只读不写库', () => {
-  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8')
+  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'grading.js'), 'utf8')
   assert.match(api, /'paper\.standardize': handlePaperStandardize/)
   const idx = api.indexOf('async function handlePaperStandardize')
   assert.ok(idx > 0, '缺少 handlePaperStandardize')
@@ -735,7 +735,7 @@ test('前端调用与面板契约：多步综合清洗、进度分步、强制�
   assert.ok(!/export const standardizePaperDocs/.test(client), '旧的一次性调用应已移除')
   assert.ok(!/standardizePaperPack/.test(client), '旧的整包调用应已移除')
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /planStandardizePaperDocs,/)
   assert.match(panel, /standardizePaperOutline,/)
   assert.match(panel, /standardizePaperMaterial,/)
@@ -774,7 +774,7 @@ test('前端调用与面板契约：多步综合清洗、进度分步、强制�
 })
 
 test('待确认采分点有明确确认入口：逐条确认本条、本题确认、本卷一键确认', () => {
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /confirmPackAllRules,/, '应引入本卷一键确认函数')
   assert.match(panel, /confirmPackAllRules\(p\)/, '应可一键确认本卷全部采分点')
   assert.match(panel, /一键确认全部采分点（\$\{pendingRuleCount\} 条待确认）/, '应有本卷一键确认按钮并显示待确认条数')
@@ -795,7 +795,7 @@ test('待确认采分点有明确确认入口：逐条确认本条、本题确�
 })
 
 test('提示文案：综合清洗后仍须人工确认采分点，不自动绑定入库', () => {
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8')
+  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /核对确认后才可入库/)
   assert.match(panel, /采分点均标「待确认」：请逐题核对后再点「确认本题全部采分点」才可入库/)
   assert.ok(!/自动确认|自动绑定采分点/.test(panel), '不得暗示综合清洗会自动确认或自动绑定')

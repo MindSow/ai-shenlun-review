@@ -11,14 +11,15 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const API_INDEX = read('functions/api/index.js')
+const API_INDEX = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/paper.js')
+const OPS_SRC = read('functions/api/handlers/ops.js')
 const CLIENT_API = read('src/lib/api.js')
 const ASSIGNMENTS = read('src/pages/admin/AdminAssignments.jsx')
 
 function handlerBody() {
   const start = API_INDEX.indexOf('async function handlePaperDelete')
-  let end = API_INDEX.indexOf('/**\n * paper.recycleList', start)
-  if (end < 0) end = API_INDEX.indexOf('/**\n * question.create', start)
+  let end = API_INDEX.indexOf('async function handlePaperRecycleList', start)
+  if (end < 0) end = API_INDEX.indexOf('async function handleQuestionCreate', start)
   assert.ok(start > 0, '缺少 handlePaperDelete')
   assert.ok(end > start, '找不到 handlePaperDelete 边界')
   return API_INDEX.slice(start, end)
@@ -42,7 +43,7 @@ function restoreBody() {
 
 function purgeBody() {
   const start = API_INDEX.indexOf('async function handlePaperPurge')
-  const end = API_INDEX.indexOf('/**\n * question.create', start)
+  const end = API_INDEX.indexOf('function draftRound3', start)
   assert.ok(start > 0, '缺少 handlePaperPurge')
   assert.ok(end > start, '找不到 handlePaperPurge 边界')
   return API_INDEX.slice(start, end)
@@ -93,9 +94,9 @@ test('软删除过滤：题库列表/试卷详情/题目列表/题目详情/更�
   const qCreateEnd = API_INDEX.indexOf('async function handleQuestionUpdate', qCreateStart)
   assert.match(API_INDEX.slice(qCreateStart, qCreateEnd), /paperData\.is_deleted === true/, '已删除试卷不能继续加题')
 
-  const opsStart = API_INDEX.indexOf('async function handleOpsStatus')
-  const opsEnd = API_INDEX.indexOf('function validateRubricDocument', opsStart)
-  assert.match(API_INDEX.slice(opsStart, opsEnd), /d\.is_deleted !== true/, '运行状态一致性检查应排除软删除数据')
+  const opsStart = OPS_SRC.indexOf('async function handleOpsStatus')
+  assert.ok(opsStart > 0, '缺少 handleOpsStatus')
+  assert.match(OPS_SRC.slice(opsStart, opsStart + 12000), /d\.is_deleted !== true/, '运行状态一致性检查应排除软删除数据')
 })
 
 test('回收站端点：列表/恢复/彻底删除（仅管理员/老师、恢复清标记、彻底删除物理删行且写审计、有作业/提交拒绝）', () => {

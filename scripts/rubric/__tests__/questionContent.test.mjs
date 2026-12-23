@@ -22,10 +22,10 @@ function read(rel) {
  * 这些断言防的是「以后有人图省事又把内容塞回 assignments」。
  */
 
-const API = read('functions/api/index.js')
-const SERVER = read('functions/student-api/server.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/paper.js')
+const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
 const ADMIN = read('src/pages/admin/AdminAssignments.jsx')
-const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx')
+const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
 const STUDENT = read('src/pages/student/StudentAssignments.jsx')
 const STUDENT_PAPER = read('src/pages/student/StudentPaperDetail.jsx')
 
@@ -193,7 +193,7 @@ test('学员页面不引用参考答案字段', () => {
 /* ========================================================================== */
 
 test('管理端发题按试卷维度：试卷详情整套发布，题目详情保留单题补发', () => {
-  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx')
+  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
   assert.match(PAPER, /createQuestion/, '试卷详情应提供建题调用')
   // 试卷库列表仍是试卷列表，不内嵌发题表单；发题动作在试卷详情（整套）与题目详情（单题补发）
   assert.ok(!/createAssignment/.test(ADMIN), '试卷库列表不应内嵌发题表单')
@@ -206,7 +206,7 @@ test('管理端发题按试卷维度：试卷详情整套发布，题目详情�
 })
 
 test('试卷内建题表单包含全部题目字段（给定资料在试卷上统一录入）', () => {
-  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx')
+  const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
   for (const field of ['qForm.stem', 'qForm.requirements', 'qForm.wordLimit', 'qForm.referenceAnswer', 'qForm.intentNote']) {
     assert.ok(PAPER.includes(field), '建题表单缺少字段 ' + field)
   }

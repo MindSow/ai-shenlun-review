@@ -19,71 +19,17 @@ import MaterialTabs from '../../components/MaterialTabs.jsx'
 import DraftQuestionEditor from '../../components/DraftQuestionEditor.jsx'
 import { createAssignment, createQuestion, getPaper, getRubric, listClasses, listRecyclePapers, updatePaper } from '../../lib/api.js'
 import { QUESTION_TYPE_LABEL, QUESTION_TYPES } from '../../lib/constants.js'
-import { packFromPaperDetail, packToJsonText, packToMarkdown } from '../../lib/paperPack.js'
+import { packFromPaperDetail, packToJsonText, packToMarkdown } from '../../features/paper/paperPack.js'
 
-const UNFILED_ID = 'unfiled'
-
-const EMPTY_PAPER_FORM = {
-  title: '',
-  year: '',
-  province: '',
-  examType: '',
-  source: '',
-  materialText: ''
-}
-
-const EMPTY_QUESTION = {
-  questionNo: '',
-  title: '',
-  questionType: QUESTION_TYPES.SUMMARY,
-  totalScore: '15',
-  wordLimit: '',
-  stem: '',
-  requirements: '',
-  referenceAnswer: '',
-  intentNote: ''
-}
-
-function idOf(item) {
-  if (!item) return ''
-  return String(item._id || item.id || '')
-}
-
-function pickList(data, keys) {
-  if (Array.isArray(data)) return data
-  if (data && typeof data === 'object') {
-    for (let i = 0; i < keys.length; i += 1) {
-      if (Array.isArray(data[keys[i]])) return data[keys[i]]
-    }
-  }
-  return []
-}
-
-function formatTime(value) {
-  if (!value) return '—'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-
-/** 触发浏览器下载文本文件（导出标准包 / 校对稿） */
-function downloadText(fileName, text, mime) {
-  try {
-    const blob = new Blob([text], { type: mime || 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = fileName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    setTimeout(() => URL.revokeObjectURL(url), 3000)
-  } catch (error) {
-    throw Object.assign(new Error('浏览器未能开始下载：' + ((error && error.message) || '未知错误')), {
-      code: 'DOWNLOAD_FAILED'
-    })
-  }
-}
+import {
+  EMPTY_PAPER_FORM,
+  EMPTY_QUESTION,
+  UNFILED_ID,
+  downloadText,
+  formatTime,
+  idOf,
+  pickList
+} from '../../features/admin/adminPaperView.js'
 
 export default function AdminPaperDetail({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)

@@ -1,0 +1,6 @@
+{
+  "name": "ai-shenlun-review-shared",
+  "private": true,
+  "type": "commonjs",
+  "description": "Shared pure kernels and contracts synced into both CloudBase functions and the frontend."
+}

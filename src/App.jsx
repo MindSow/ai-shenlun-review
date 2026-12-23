@@ -14,6 +14,7 @@ import StudentSubmit from './pages/student/StudentSubmit.jsx'
 import StudentReports from './pages/student/StudentReports.jsx'
 import TeacherQueue from './pages/teacher/TeacherQueue.jsx'
 import TeacherReview from './pages/teacher/TeacherReview.jsx'
+import TeacherPaperReview from './pages/teacher/TeacherPaperReview.jsx'
 import AdminClasses from './pages/admin/AdminClasses.jsx'
 import AdminAssignments from './pages/admin/AdminAssignments.jsx'
 import AdminPaperDetail from './pages/admin/AdminPaperDetail.jsx'
@@ -54,6 +55,8 @@ const ROUTES = [
   // 管理员从这里跳审核工作台不能只给老师；否则前端会先拦成 403，与后端权限不一致）
   { pattern: '#/teacher/queue', name: 'teacher.queue', component: TeacherQueue, roles: [ROLES.TEACHER, ROLES.ADMIN], nav: true, title: '待审核队列' },
   { pattern: '#/teacher/review/:id', name: 'teacher.review', component: TeacherReview, roles: [ROLES.TEACHER, ROLES.ADMIN], nav: false, title: '审核工作台' },
+  // 整卷批阅：学员整份提交后按整份试卷逐题 OCR 转写 / AI 初批 / 终审，全部确认后生成整卷报告
+  { pattern: '#/teacher/paper-review/:id', name: 'teacher.paperReview', component: TeacherPaperReview, roles: [ROLES.TEACHER, ROLES.ADMIN], nav: false, title: '整卷批阅' },
   // AI 初批工作台：老师与管理员都可用（模型只取证，分数后端算）
   { pattern: '#/ai-grade', name: 'ai.grade', component: AiGradePage, roles: [ROLES.TEACHER, ROLES.ADMIN], nav: true, title: 'AI 初批', tipTitle: 'AI 初批口径', tip: '铁律：模型不产出任何分数；字符区间由后端在原文里定位，不采信模型报的坐标；\n取证结果 schema 不过则不生成分数，直接降级为「待人工批改」。' },
   { pattern: '#/admin/classes', name: 'admin.classes', component: AdminClasses, roles: [ROLES.ADMIN], nav: true, title: '班级管理' },

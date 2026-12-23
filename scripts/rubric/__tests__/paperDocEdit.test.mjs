@@ -4,8 +4,8 @@ import {
   editableToValidated,
   emptyEditableQuestion,
   parsedResultToEditable
-} from '../../../src/lib/paperDocEdit.js'
-import { parsePaperDocument, validateForImport } from '../../../src/lib/paperDocImport.js'
+} from '../../../src/features/paper/paperDocEdit.js'
+import { parsePaperDocument, validateForImport } from '../../../src/features/paper/paperDocImport.js'
 
 test('解析未通过（缺分值）→ 转可编辑 → 补填分值 → 校验通过', () => {
   const parsed = parsePaperDocument(

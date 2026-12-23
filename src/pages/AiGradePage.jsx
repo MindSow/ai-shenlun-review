@@ -13,66 +13,24 @@ import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography } fro
 import { LoginRequired } from '../components/AppShell.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import LoadingBlock from '../components/LoadingBlock.jsx'
-import { aiGrade, getSubmission, listRubrics, listSubmissions, reviseSubmission, setSubmissionAnswer } from '../lib/api.js'
+import { aiGrade, getPaperSubmissionForTeacher, getSubmission, listRubrics, listSubmissions, reviseSubmission, setSubmissionAnswer } from '../lib/api.js'
 import InfoTip from '../components/InfoTip.jsx'
 import GradeReportPanel from '../components/GradeReportPanel.jsx'
+import {
+  sampleFor,
+  statusTagClass,
+  statusTagColor,
+  formatOptionTime,
+  submissionOptionLabel,
+  displaySubmissionItems,
+  SlicePageThumb,
+  frozenRubricKeyOf
+} from '../features/grading/gradingPresentation.jsx'
 import { FINDING_STATUS_LABEL, SUBMISSION_STATE_LABEL } from '../lib/constants.js'
-import { recognizeAnswerImages } from '../lib/answerOcr.js'
-import sampleAnswers from '../data/sampleAnswers.json'
-
-/**
- * 当前选中的采分点对应的演示答案。
- *
- * 为什么按 rubric_id 匹配而不是写死一份：用错题材的答案会全部未命中，
- * 看起来像「AI 批改不准」，实际是答案不是这道题的作答。
- */
-function sampleFor(rubricKey) {
-  const rubricId = rubricKey ? rubricKey.split('@')[0] : ''
-  if (rubricId && sampleAnswers.answers[rubricId]) return sampleAnswers.answers[rubricId]
-  return null
-}
-
-function statusTagClass(status) {
-  if (status === 'appeared') return 'tag tag--success'
-  if (status === 'not_appeared') return 'tag tag--danger'
-  return 'tag tag--warn'
-}
-
-function statusTagColor(status) {
-  if (status === 'appeared') return 'green'
-  if (status === 'not_appeared') return 'red'
-  return 'orange'
-}
-
-function formatOptionTime(value) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return String(value)
-  return date.toLocaleString('zh-CN', { hour12: false })
-}
-
-/** 提交记录下拉标签：学员（学号）· 试卷 · 题号 题目 · 状态 · 时间 · 提交 ID 前段 */
-function submissionOptionLabel(item) {
-  if (!item) return ''
-  const id = String(item._id || item.id || '')
-  const name = item.student_name || '未知学员'
-  const no = item.student_no ? `（${item.student_no}）` : ''
-  const paperPart = item.paper_title || ''
-  const questionPart = [item.question_no, item.question_title].filter(Boolean).join(' ')
-  const subject = [paperPart, questionPart].filter(Boolean).join(' · ') || '未命名题目'
-  const stateText = SUBMISSION_STATE_LABEL[item.state] || item.state || ''
-  const time = formatOptionTime(item.submitted_at || item.updated_at || item.created_at)
-  return [name + no, subject, stateText, time, id.slice(0, 10)].filter(Boolean).join(' · ')
-}
-
-/** 该提交冻结的采分点版本键（rubric_id@version）；未冻结返回 '' */
-function frozenRubricKeyOf(submission) {
-  if (!submission) return ''
-  const rid = String(submission.rubric_id || '').trim()
-  const rv = submission.rubric_version
-  if (!rid || rv === undefined || rv === null || rv === '') return ''
-  return rid + '@' + rv
-}
+import { recognizeAnswerImages } from '../features/imaging/answerOcr.js'
+import { cropAnswerImageRegion } from '../features/imaging/answerImage.js'
+import { loadPageImage } from '../features/imaging/pageImages.js'
+import { pageCropOf } from '../features/submission/paperSubmissionView.js'
 
 export default function AiGradePage({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
@@ -87,7 +45,18 @@ export default function AiGradePage({ route, me, onNavigate }) {
   const [detail, setDetail] = useState(null)
   // 学员拍照上传的作答图片（submission_pages）与云端 OCR 转录状态
   const [answerPages, setAnswerPages] = useState([])
-  const [ocrState, setOcrState] = useState({ busy: false, progress: '', error: null })
+  // 整卷切分子提交页面不下发图片本体：按页懒加载（page.image）后用于预览与 OCR
+  const [pageImageMap, setPageImageMap] = useState({})
+  const [pageImageErrors, setPageImageErrors] = useState({})
+  // 选中整卷提交汇总记录时：读取按题切分后的切片清单（题目/切片页/裁切区域/状态）
+  const [paperBundle, setPaperBundle] = useState({ loading: false, error: null, data: null })
+  const [ocrState, setOcrState] = useState({
+    busy: false,
+    progress: '',
+    error: null,
+    warnings: [],
+    pageChars: []
+  })
   const [answerSave, setAnswerSave] = useState({ busy: false, error: null, savedAt: '' })
   // 已有快照时：新建更正版本并重新初批
   const [revise, setRevise] = useState({ busy: false, error: null, newId: '' })
@@ -124,6 +93,8 @@ export default function AiGradePage({ route, me, onNavigate }) {
 
   // 选中提交后，带出已存在的作答文本与学员上传的作答图片（submission_pages）
   useEffect(() => {
+    setPageImageMap({})
+    setPageImageErrors({})
     if (!submissionId) {
       setDetail(null)
       setAnswerPages([])
@@ -142,19 +113,51 @@ export default function AiGradePage({ route, me, onNavigate }) {
         if (sub && sub.student_uid) setStudentUid(String(sub.student_uid))
         const rawPages = data && Array.isArray(data.pages) ? data.pages : []
         const pages = rawPages
-          .filter((p) => p && p.image_data)
+          .filter((p) => p && p.is_deleted !== true && (p.image_data || p.has_image !== false || p.source_page_id))
           .map((p) => ({
-            page_id: p._id || p.id || '',
+            page_id: p._id || p.id || p.page_id || '',
             page_no: Number(p.page_no) || 0,
             image_data: String(p.image_data || ''),
+            has_image: p.has_image !== false,
             ocr_text: String(p.ocr_text || ''),
             name: String(p.name || ''),
             width: Number(p.width) || 0,
-            height: Number(p.height) || 0
+            height: Number(p.height) || 0,
+            crop: p.crop || null,
+            source_page_no: Number(p.source_page_no) || 0
           }))
           .sort((a, b) => a.page_no - b.page_no)
         setAnswerPages(pages)
-        setOcrState({ busy: false, progress: '', error: null })
+        // 整卷切分页接口只下发 has_image 元数据：按页懒加载原图（用于预览与 OCR）
+        const missingImagePages = pages.filter((p) => !p.image_data && p.page_id && p.has_image !== false)
+        if (missingImagePages.length) {
+          const loaded = await Promise.all(
+            missingImagePages.map(async (p) => {
+              try {
+                const dataUrl = await loadPageImage(p.page_id)
+                if (!dataUrl) return { pageId: p.page_id, dataUrl: '', error: '该页没有可显示的图片' }
+                return { pageId: p.page_id, dataUrl, error: '' }
+              } catch (loadError) {
+                return {
+                  pageId: p.page_id,
+                  dataUrl: '',
+                  error: (loadError && loadError.message) || '图片加载失败'
+                }
+              }
+            })
+          )
+          if (cancelled) return
+          const patch = {}
+          const errors = {}
+          loaded.forEach((item) => {
+            if (!item.pageId) return
+            if (item.dataUrl) patch[item.pageId] = item.dataUrl
+            else if (item.error) errors[item.pageId] = item.error
+          })
+          if (Object.keys(patch).length) setPageImageMap((prev) => Object.assign({}, prev, patch))
+          if (Object.keys(errors).length) setPageImageErrors((prev) => Object.assign({}, prev, errors))
+        }
+        setOcrState({ busy: false, progress: '', error: null, warnings: [], pageChars: [] })
         setAnswerSave({ busy: false, error: null, savedAt: '' })
         const storedText = sub && typeof sub.answer_text === 'string' ? sub.answer_text : ''
         if (storedText && storedText.trim()) {
@@ -176,13 +179,80 @@ export default function AiGradePage({ route, me, onNavigate }) {
     }
   }, [submissionId])
 
+  const detailSubmission = detail && detail.submission ? detail.submission : null
+  const paperRootId =
+    detailSubmission && (detailSubmission.is_paper_submission || detailSubmission.submission_mode === 'paper')
+      ? String(detailSubmission.id || detailSubmission._id || '')
+      : ''
+  // 整卷提交汇总记录：读取按题切片清单（每道题的切片页、裁切区域、批改状态）
+  useEffect(() => {
+    if (!signedIn || !paperRootId) {
+      setPaperBundle({ loading: false, error: null, data: null })
+      return undefined
+    }
+    let alive = true
+    setPaperBundle({ loading: true, error: null, data: null })
+    getPaperSubmissionForTeacher(paperRootId)
+      .then((data) => {
+        if (alive) setPaperBundle({ loading: false, error: null, data: data || null })
+      })
+      .catch((error) => {
+        if (alive) setPaperBundle({ loading: false, error, data: null })
+      })
+    return () => {
+      alive = false
+    }
+  }, [signedIn, paperRootId])
+
+  const retryAnswerPageImage = useCallback(async (pageId) => {
+    if (!pageId) return
+    setPageImageErrors((prev) => {
+      const next = Object.assign({}, prev)
+      delete next[pageId]
+      return next
+    })
+    try {
+      const dataUrl = await loadPageImage(pageId)
+      if (!dataUrl) throw new Error('该页没有可显示的图片')
+      setPageImageMap((prev) => Object.assign({}, prev, { [pageId]: dataUrl }))
+    } catch (error) {
+      setPageImageErrors((prev) =>
+        Object.assign({}, prev, { [pageId]: (error && error.message) || '图片加载失败' })
+      )
+    }
+  }, [])
+
   // 用云端 OCR 把学员上传的作答图片转录成文字，填入作答文本（可再修改）
   const handleTranscribeImages = useCallback(async () => {
     if (!answerPages.length) return
-    setOcrState({ busy: true, progress: '正在加载云端 OCR 引擎…', error: null })
+    setOcrState({
+      busy: true,
+      progress: '正在加载云端 OCR 引擎…',
+      error: null,
+      warnings: [],
+      pageChars: []
+    })
     try {
+      // 整卷切分的题目页可能带按题裁切区域：先裁出本题区域再 OCR，避免把其它题/边缘水印读进来
+      const ocrImages = await Promise.all(answerPages.map(async (p) => {
+        const crop = pageCropOf(p)
+        let source = String(p.image_data || pageImageMap[p.page_id] || '')
+        if (!source && p.page_id) {
+          try {
+            source = await loadPageImage(p.page_id)
+          } catch (loadError) {
+            source = ''
+          }
+        }
+        if (!source) {
+          throw Object.assign(new Error(`第 ${p.page_no || 1} 页作答图片加载失败，请刷新后重试`), {
+            code: 'PAGE_IMAGE_LOAD_FAILED'
+          })
+        }
+        return crop ? await cropAnswerImageRegion(source, crop) : source
+      }))
       const result = await recognizeAnswerImages(
-        answerPages.map((p) => p.image_data),
+        ocrImages,
         {
           onProgress: (info) => {
             if (!info) return
@@ -200,11 +270,17 @@ export default function AiGradePage({ route, me, onNavigate }) {
         }
       )
       setAnswerText(String((result && result.text) || ''))
-      setOcrState({ busy: false, progress: '', error: null })
+      setOcrState({
+        busy: false,
+        progress: '',
+        error: null,
+        warnings: Array.isArray(result && result.warnings) ? result.warnings.map((item) => String(item)) : [],
+        pageChars: Array.isArray(result && result.page_chars) ? result.page_chars.slice() : []
+      })
     } catch (error) {
-      setOcrState({ busy: false, progress: '', error })
+      setOcrState({ busy: false, progress: '', error, warnings: [], pageChars: [] })
     }
-  }, [answerPages])
+  }, [answerPages, pageImageMap])
 
   // 保存修正后的作答文本到提交记录（老师端；已有 AI 快照时后端会拒绝）
   const handleSaveAnswerText = useCallback(async () => {
@@ -297,7 +373,8 @@ export default function AiGradePage({ route, me, onNavigate }) {
   }
 
   const rubricItems = rubrics.items
-  const submissionItems = submissions.items
+  // 整卷提交（1 次上传 → 父提交 + 各题切片）按 1 份提交展示，不把切片当多份独立提交
+  const submissionItems = displaySubmissionItems(submissions.items)
   const result = run.result
   const existingAi = detail && detail.review && detail.review.ai_snapshot
   const selectedSubmission = detail && detail.submission ? detail.submission : null
@@ -324,6 +401,14 @@ export default function AiGradePage({ route, me, onNavigate }) {
   const visibleSubmissionItems = studentUid
     ? submissionItems.filter((item) => String(item.student_uid || '') === studentUid)
     : submissionItems
+  const selectableSubmissionItems = visibleSubmissionItems
+  const selectedPaperParentId =
+    selectedSubmission && selectedSubmission.paper_submission_id
+      ? String(selectedSubmission.paper_submission_id)
+      : selectedSubmission && selectedSubmission.is_paper_submission
+        ? String(selectedSubmission.id || selectedSubmission._id || '')
+        : ''
+  const selectedIsPaperParent = Boolean(selectedSubmission && selectedSubmission.is_paper_submission)
 
   return (
     <>
@@ -365,7 +450,7 @@ export default function AiGradePage({ route, me, onNavigate }) {
             optionFilterProp="label"
             options={[
               { value: '', label: '— 请选择 —' },
-              ...visibleSubmissionItems.map((item) => {
+              ...selectableSubmissionItems.map((item) => {
                 const id = item._id || item.id
                 return { value: id, label: submissionOptionLabel(item) }
               })
@@ -535,140 +620,310 @@ export default function AiGradePage({ route, me, onNavigate }) {
         }
         style={{ marginBottom: 16 }}
       >
-        {answerPages.length > 0 ? (
-          <div style={{ marginBottom: 12 }}>
+        {selectedIsPaperParent ? (
+          <>
+            <Alert
+              style={{ marginBottom: 12 }}
+              type="info"
+              showIcon
+              message="这是整卷提交的汇总记录（不是单题提交）"
+              description="学员一次上传整卷图片后，系统自动判断方向并按题切分出各题切片，形成「1 份整卷提交 + 每题切片」；下方按题列出切片页与裁切区域，请进入「整卷批阅」逐题 OCR 转写、AI 初批与老师终审，全部题目终审后生成整卷报告。"
+              action={
+                <Button size="small" href={`#/teacher/paper-review/${selectedPaperParentId}`}>
+                  进入整卷批阅
+                </Button>
+              }
+            />
             <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
-              学员提交的作答图片（{answerPages.length} 页）
+              整卷提交切片（按题目）
             </Typography.Text>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-                gap: 10,
-                marginBottom: 10
-              }}
-            >
-              {answerPages.map((page) => (
-                <div key={`grade-page-${page.page_id || page.page_no}`}>
-                  <a href={page.image_data} target="_blank" rel="noreferrer" title="点击查看原图">
-                    <img
-                      src={page.image_data}
-                      alt={`学员作答图片 第 ${page.page_no} 页`}
-                      style={{
-                        display: 'block',
-                        width: '100%',
-                        height: 'auto',
-                        maxHeight: 300,
-                        objectFit: 'contain',
-                        border: '1px solid #f0f0f0',
-                        borderRadius: 8,
-                        background: '#fff'
-                      }}
-                    />
-                  </a>
-                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                    第 {page.page_no} 页{page.width && page.height ? ` · ${page.width}×${page.height}` : ''}
-                    {page.ocr_text ? ' · 已有识别文字' : ' · 尚无识别文字'}
-                  </Typography.Text>
+            {paperBundle.loading ? (
+              <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+                正在读取按题切片清单…
+              </Typography.Text>
+            ) : null}
+            {paperBundle.error ? (
+              <ErrorBanner error={paperBundle.error} title="整卷切片清单加载失败" />
+            ) : null}
+            {paperBundle.data ? (
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+                  共 {Array.isArray(paperBundle.data.questions) ? paperBundle.data.questions.length : 0} 题：按题展示每题的切片页（派生页不复制原图，按来源整卷页读取后按裁切区域展示）。
+                </Typography.Text>
+                {(Array.isArray(paperBundle.data.questions) ? paperBundle.data.questions : []).map((entry, index) => {
+                  const q = entry && entry.question ? entry.question : {}
+                  const child = entry && entry.child ? entry.child : null
+                  const childState = child ? String(child.state || '') : ''
+                  const slicePages = (Array.isArray(entry.pages) ? entry.pages : []).filter(
+                    (page) => page && page.is_deleted !== true
+                  )
+                  return (
+                    <Card
+                      key={q.id || q._id || `slice-q-${index}`}
+                      size="small"
+                      style={{ marginBottom: 10 }}
+                      title={
+                        <Space size={6} wrap>
+                          <Tag>{entry.question_no || `第 ${index + 1} 题`}</Tag>
+                          <span>{q.title || '未命名题目'}</span>
+                        </Space>
+                      }
+                      extra={
+                        <Space size={4} wrap>
+                          <Tag color={childState === 'final_reviewed' ? 'green' : childState ? 'blue' : 'orange'}>
+                            {childState ? SUBMISSION_STATE_LABEL[childState] || childState : '未生成切片'}
+                          </Tag>
+                          <Tag>{slicePages.length} 页切片</Tag>
+                        </Space>
+                      }
+                    >
+                      {slicePages.length ? (
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+                            gap: 10
+                          }}
+                        >
+                          {slicePages.map((page, pageIndex) => {
+                            const crop = page.crop && typeof page.crop === 'object' ? page.crop : null
+                            const cropText = crop
+                              ? ` · 裁切 x${Math.round((Number(crop.x) || 0) * 100)}% y${Math.round((Number(crop.y) || 0) * 100)}% ${Math.round((Number(crop.width) || 0) * 100)}%×${Math.round((Number(crop.height) || 0) * 100)}%`
+                              : ' · 整页'
+                            return (
+                              <SlicePageThumb
+                                key={String(page._id || page.id || page.page_id || pageIndex)}
+                                page={page}
+                                label={`本题第 ${page.page_no || pageIndex + 1} 页${page.source_page_no ? `（整卷第 ${page.source_page_no} 页）` : ''}${cropText}`}
+                              />
+                            )
+                          })}
+                        </div>
+                      ) : (
+                        <Typography.Text type="secondary">
+                          本题尚未生成切片页（可能该题未发布给班级或切分缺失）。
+                        </Typography.Text>
+                      )}
+                    </Card>
+                  )
+                })}
+              </div>
+            ) : null}
+          </>
+        ) : null}
+        {!selectedIsPaperParent ? (
+          <>
+            {selectedPaperParentId ? (
+              <Alert
+                style={{ marginBottom: 12 }}
+                type="info"
+                showIcon
+                message="该提交属于学员整卷提交（整份提交）的本题切片"
+                description="建议在「整卷批阅」页按整份试卷逐题完成 OCR 转写、AI 初批与终审；全部题目终审后即可生成整卷报告。本页仍可单独处理本题。"
+                action={
+                  <Button size="small" href={`#/teacher/paper-review/${selectedPaperParentId}`}>
+                    进入整卷批阅
+                  </Button>
+                }
+              />
+            ) : null}
+            {answerPages.length > 0 ? (
+              <div style={{ marginBottom: 12 }}>
+                <Typography.Text strong style={{ display: 'block', marginBottom: 6 }}>
+                  学员提交的作答图片（{answerPages.length} 页）
+                </Typography.Text>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
+                    gap: 10,
+                    marginBottom: 10
+                  }}
+                >
+                  {answerPages.map((page, pageIndex) => {
+                    const pageSrc = page.image_data || pageImageMap[page.page_id] || ''
+                    const pageError = pageImageErrors[page.page_id] || ''
+                    return (
+                      <div key={`grade-page-${page.page_id || page.page_no}`}>
+                        {pageSrc ? (
+                          <a href={pageSrc} target="_blank" rel="noreferrer" title="点击查看原图">
+                            <img
+                              src={pageSrc}
+                              alt={`学员作答图片 第 ${page.page_no} 页`}
+                              style={{
+                                display: 'block',
+                                width: '100%',
+                                height: 'auto',
+                                maxHeight: 300,
+                                objectFit: 'contain',
+                                border: '1px solid #f0f0f0',
+                                borderRadius: 8,
+                                background: '#fff'
+                              }}
+                            />
+                          </a>
+                        ) : pageError ? (
+                          <div
+                            style={{
+                              border: '1px dashed #ffccc7',
+                              borderRadius: 8,
+                              padding: '10px 8px'
+                            }}
+                          >
+                            <Typography.Text type="danger" style={{ fontSize: 12, display: 'block' }}>
+                              第 {page.page_no} 页图片读取失败：{pageError}
+                            </Typography.Text>
+                            <Button
+                              size="small"
+                              style={{ marginTop: 6 }}
+                              onClick={() => retryAnswerPageImage(page.page_id)}
+                            >
+                              重试加载
+                            </Button>
+                          </div>
+                        ) : (
+                          <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '24px 0', textAlign: 'center', border: '1px solid #f0f0f0', borderRadius: 8 }}>
+                            第 {page.page_no} 页图片加载中…
+                          </Typography.Text>
+                        )}
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          第 {page.page_no} 页{page.width && page.height ? ` · ${page.width}×${page.height}` : ''}
+                          {Array.isArray(ocrState.pageChars) && ocrState.pageChars[pageIndex] !== undefined
+                            ? ` · 已识别 ${ocrState.pageChars[pageIndex]} 字`
+                            : page.ocr_text
+                              ? ' · 已有识别文字'
+                              : ' · 尚无识别文字'}
+                        </Typography.Text>
+                      </div>
+                    )
+                  })}
                 </div>
-              ))}
-            </div>
-            <Space wrap>
+                <Space wrap>
+                  <Button
+                    onClick={handleTranscribeImages}
+                    loading={ocrState.busy}
+                    disabled={!answerPages.length || ocrState.busy || run.busy}
+                  >
+                    {ocrState.busy ? '正在识别作答图片…' : '识别作答图片文字（云端 OCR）'}
+                  </Button>
+                  {ocrState.progress ? (
+                    <Typography.Text type="secondary">{ocrState.progress}</Typography.Text>
+                  ) : null}
+                </Space>
+                {ocrState.error ? (
+                  <div style={{ marginTop: 8 }}>
+                    <ErrorBanner
+                      error={ocrState.error}
+                      code={ocrState.error.code}
+                      message={ocrState.error.message}
+                      title="识别作答图片文字失败"
+                    />
+                  </div>
+                ) : null}
+                {Array.isArray(ocrState.warnings) && ocrState.warnings.length ? (
+                  <Alert
+                    style={{ marginTop: 8 }}
+                    type="warning"
+                    showIcon
+                    message="OCR 识别结果可能不完整，请对照图片核对后再运行 AI 初批"
+                    description={
+                      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                        {ocrState.warnings.map((item, index) => (
+                          <li key={`ocr-warning-${index}`}>{item}</li>
+                        ))}
+                      </ul>
+                    }
+                  />
+                ) : null}
+              </div>
+            ) : (
+              <Typography.Paragraph type="secondary" style={{ marginBottom: 10 }}>
+                {submissionId
+                  ? '该提交没有上传作答图片（学员可能只填写了文本，或使用了下方的样例答案）。'
+                  : '选择提交记录后，这里会显示学员拍照上传的作答图片。'}
+              </Typography.Paragraph>
+            )}
+
+            <div className="row" style={{ marginBottom: 8 }}>
               <Button
-                onClick={handleTranscribeImages}
-                loading={ocrState.busy}
-                disabled={!answerPages.length || ocrState.busy || run.busy}
+                onClick={() => {
+                  const matched = sampleFor(rubricKey)
+                  setAnswerText(matched ? matched.answer_text : '')
+                }}
+                disabled={!sampleFor(rubricKey)}
               >
-                {ocrState.busy ? '正在识别作答图片…' : '识别作答图片文字（云端 OCR）'}
+                {sampleFor(rubricKey) ? `填入样例答案（${sampleFor(rubricKey).title}）` : '填入样例答案'}
               </Button>
-              {ocrState.progress ? (
-                <Typography.Text type="secondary">{ocrState.progress}</Typography.Text>
+              <Typography.Text type="secondary">{answerText.length} 字</Typography.Text>
+              {!sampleFor(rubricKey) ? (
+                <Typography.Text type="secondary">（所选采分点暂无内置样例答案，请手工粘贴）</Typography.Text>
+              ) : null}
+            </div>
+            <Input.TextArea
+              rows={10}
+              value={answerText}
+              onChange={(event) => setAnswerText(event.target.value)}
+              placeholder="识别出的作答文字会出现在这里；请对照上方学员作答图片核对并修改，或直接粘贴考生作答原文…"
+            />
+            <Space wrap style={{ marginTop: 8 }}>
+              <Button
+                onClick={handleSaveAnswerText}
+                loading={answerSave.busy}
+                disabled={!submissionId || answerSave.busy || Boolean(existingAi) || run.busy}
+              >
+                {answerSave.busy ? '保存中…' : '保存作答文本（转录）'}
+              </Button>
+              {answerPages.length > 0 && !answerText.trim() && !ocrState.busy ? (
+                <Typography.Text type="warning">
+                  还没有可批改的文本：请先点「识别作答图片文字」或手动录入，再运行 AI 初批。
+                </Typography.Text>
+              ) : null}
+              {answerSave.savedAt ? (
+                <Typography.Text type="secondary">作答文本已保存（{answerSave.savedAt}）。</Typography.Text>
               ) : null}
             </Space>
-            {ocrState.error ? (
+            {answerSave.error ? (
               <div style={{ marginTop: 8 }}>
                 <ErrorBanner
-                  error={ocrState.error}
-                  code={ocrState.error.code}
-                  message={ocrState.error.message}
-                  title="识别作答图片文字失败"
+                  error={answerSave.error}
+                  code={answerSave.error.code}
+                  message={answerSave.error.message}
+                  title="保存作答文本失败"
                 />
               </div>
             ) : null}
-          </div>
-        ) : (
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 10 }}>
-            {submissionId
-              ? '该提交没有上传作答图片（学员可能只填写了文本，或使用了下方的样例答案）。'
-              : '选择提交记录后，这里会显示学员拍照上传的作答图片。'}
-          </Typography.Paragraph>
-        )}
-
-        <div className="row" style={{ marginBottom: 8 }}>
-          <Button
-            onClick={() => {
-              const matched = sampleFor(rubricKey)
-              setAnswerText(matched ? matched.answer_text : '')
-            }}
-            disabled={!sampleFor(rubricKey)}
-          >
-            {sampleFor(rubricKey) ? `填入样例答案（${sampleFor(rubricKey).title}）` : '填入样例答案'}
-          </Button>
-          <Typography.Text type="secondary">{answerText.length} 字</Typography.Text>
-          {!sampleFor(rubricKey) ? (
-            <Typography.Text type="secondary">（所选采分点暂无内置样例答案，请手工粘贴）</Typography.Text>
-          ) : null}
-        </div>
-        <Input.TextArea
-          rows={10}
-          value={answerText}
-          onChange={(event) => setAnswerText(event.target.value)}
-          placeholder="识别出的作答文字会出现在这里；请对照上方学员作答图片核对并修改，或直接粘贴考生作答原文…"
-        />
-        <Space wrap style={{ marginTop: 8 }}>
-          <Button
-            onClick={handleSaveAnswerText}
-            loading={answerSave.busy}
-            disabled={!submissionId || answerSave.busy || Boolean(existingAi) || run.busy}
-          >
-            {answerSave.busy ? '保存中…' : '保存作答文本（转录）'}
-          </Button>
-          {answerPages.length > 0 && !answerText.trim() && !ocrState.busy ? (
-            <Typography.Text type="warning">
-              还没有可批改的文本：请先点「识别作答图片文字」或手动录入，再运行 AI 初批。
-            </Typography.Text>
-          ) : null}
-          {answerSave.savedAt ? (
-            <Typography.Text type="secondary">作答文本已保存（{answerSave.savedAt}）。</Typography.Text>
-          ) : null}
-        </Space>
-        {answerSave.error ? (
-          <div style={{ marginTop: 8 }}>
-            <ErrorBanner
-              error={answerSave.error}
-              code={answerSave.error.code}
-              message={answerSave.error.message}
-              title="保存作答文本失败"
-            />
-          </div>
+          </>
         ) : null}
       </Card>
 
       <Card title="3. 执行" style={{ marginBottom: 16 }}>
-        <Button
-          type="primary"
-          onClick={handleRun}
-          disabled={run.busy || revise.busy || !submissionId || !answerText.trim() || Boolean(existingAi)}
-          loading={run.busy}
-        >
-          {run.busy ? 'AI 取证中…' : '运行 AI 初批'}
-        </Button>
-        {!submissionId ? <Typography.Text type="secondary" style={{ marginLeft: 10 }}>需先选择提交记录</Typography.Text> : null}
-        {existingAi ? (
-          <Typography.Text type="secondary" style={{ marginLeft: 10 }}>
-            该提交已有只读快照；重跑请用上方「新建更正版本并重新初批」。
-          </Typography.Text>
-        ) : null}
+        {selectedIsPaperParent ? (
+          <Space wrap>
+            <Typography.Text type="secondary">
+              整卷提交不能在这里按单题运行 AI 初批：请进入整卷批阅，逐题完成 OCR 转写、AI 初批与终审。
+            </Typography.Text>
+            <Button size="small" href={`#/teacher/paper-review/${selectedPaperParentId}`}>
+              进入整卷批阅
+            </Button>
+          </Space>
+        ) : (
+          <>
+            <Button
+              type="primary"
+              onClick={handleRun}
+              disabled={run.busy || revise.busy || !submissionId || !answerText.trim() || Boolean(existingAi)}
+              loading={run.busy}
+            >
+              {run.busy ? 'AI 取证中…' : '运行 AI 初批'}
+            </Button>
+            {!submissionId ? <Typography.Text type="secondary" style={{ marginLeft: 10 }}>需先选择提交记录</Typography.Text> : null}
+            {existingAi ? (
+              <Typography.Text type="secondary" style={{ marginLeft: 10 }}>
+                该提交已有只读快照；重跑请用上方「新建更正版本并重新初批」。
+              </Typography.Text>
+            ) : null}
+          </>
+        )}
       </Card>
 
       {run.error ? (

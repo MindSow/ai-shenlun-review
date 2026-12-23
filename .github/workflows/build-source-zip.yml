@@ -41,23 +41,32 @@ jobs:
       - name: Build frontend
         run: pnpm run build
 
-      - name: Validate CloudBase packaging rules (source files)
+      # 测试/样例/文档只留在 Git 完整仓库里（本 workflow 上一步已跑完测试）；
+      # 云端源码包只放运行时文件：用 scripts/sync-git.mjs stage 生成纯运行时目录再打包。
+      - name: Stage cloud runtime source (exclude tests/samples/docs)
+        run: node scripts/sync-git.mjs stage --src . --dest cloud-stage
+
+      - name: Validate CloudBase packaging rules (staged runtime files)
         shell: bash
         run: |
           node <<'NODE'
-          const { execFileSync } = require('node:child_process')
           const fs = require('node:fs')
           const path = require('node:path')
 
-          const EXCLUDE = [/^\.github\//, /^\.gitignore$/, /^\.gitattributes$/]
+          const ROOT = 'cloud-stage'
           const ALLOWED_EXT = new Set([
             '.js', '.jsx', '.mjs', '.cjs', '.ts', '.tsx', '.json', '.html', '.css', '.scss', '.less',
             '.md', '.txt', '.svg', '.yaml', '.yml', '.jpg', '.jpeg', '.png', '.webp', '.woff2'
           ])
-          const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
-            .split('\0')
-            .filter(Boolean)
-            .filter((rel) => !EXCLUDE.some((re) => re.test(rel)))
+          const tracked = []
+          const walk = (dir) => {
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name)
+              if (entry.isDirectory()) walk(full)
+              else tracked.push(path.relative(ROOT, full).split(path.sep).join('/'))
+            }
+          }
+          walk(ROOT)
 
           const errors = []
           let total = 0
@@ -83,7 +92,7 @@ jobs:
             const ext = path.extname(base).toLowerCase()
             const allowedSpecial = rel === 'functions/student-api/scf_bootstrap' || base === 'scf_bootstrap'
             if (!ALLOWED_EXT.has(ext) && !allowedSpecial) errors.push('不允许的扩展名: ' + rel)
-            const size = fs.statSync(rel).size
+            const size = fs.statSync(path.join(ROOT, rel)).size
             total += size
             if (size > maxBytes) maxBytes = size
             if (/(^|\/)(sesapp\.js|cloudbase-config\.json|cloudbase-release\.json)$/.test(rel)) {
@@ -91,17 +100,21 @@ jobs:
             }
           }
           if (total > 4 * 1024 * 1024) errors.push('源码总量超过 4 MiB: ' + total + ' bytes')
+          if (tracked.some((rel) => rel.includes('__tests__')) || tracked.some((rel) => rel.startsWith('docs/'))) {
+            errors.push('云端源码包混入了测试或文档')
+          }
 
           console.log(`validated files=${tracked.length} total=${total} bytes maxFile=${maxBytes} bytes`)
+          fs.writeFileSync('cloud-files.txt', tracked.join('\n') + '\n')
           if (errors.length) {
             console.error(errors.slice(0, 40).join('\n'))
             process.exit(1)
           }
           NODE
 
-      - name: Create deployable source zip (git archive, no wrapper dir, export-ignore applied)
+      - name: Create deployable source zip (cloud-stage root, no wrapper dir)
         run: |
-          git archive --format=zip --output=ai-shenlun-review-deploy.zip HEAD
+          (cd cloud-stage && zip -X -q -r ../ai-shenlun-review-deploy.zip .)
           ls -l ai-shenlun-review-deploy.zip
           unzip -Z1 ai-shenlun-review-deploy.zip > zip-entries.txt
           wc -l zip-entries.txt
@@ -114,17 +127,17 @@ jobs:
         run: |
           node <<'NODE'
           const fs = require('node:fs')
-          const { execFileSync } = require('node:child_process')
+          const path = require('node:path')
           const entries = fs.readFileSync('zip-entries.txt', 'utf8').split(/\r?\n/).filter(Boolean)
           let total = 0
-          for (const rel of entries) total += fs.statSync(rel).size
+          for (const rel of entries) total += fs.statSync(path.join('cloud-stage', rel)).size
           const zipBytes = fs.statSync('ai-shenlun-review-deploy.zip').size
           console.log(`files=${entries.length} uncompressed=${total} zip=${zipBytes}`)
           if (entries.length > 512) throw new Error('文件数超过 512')
           if (total > 4 * 1024 * 1024) throw new Error('解压源码总量超过 4 MiB')
           if (zipBytes > 12 * 1024 * 1024) throw new Error('ZIP 超过 12 MiB')
           NODE
-          rm -f zip-entries.txt
+          rm -f zip-entries.txt cloud-files.txt
 
       - name: Upload source zip artifact
         uses: actions/upload-artifact@v4

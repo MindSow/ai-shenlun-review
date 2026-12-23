@@ -6,7 +6,7 @@
  */
 import { useMemo } from 'react'
 import { Tabs } from 'antd'
-import { splitMaterialSections } from '../lib/paperMaterial.js'
+import { splitMaterialSections } from '../features/paper/paperMaterial.js'
 
 export default function MaterialTabs({ text, className, style }) {
   const raw = String(text === undefined || text === null ? '' : text)
