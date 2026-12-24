@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "rubric:import": "node scripts/rubric/import.mjs",
     "rubric:test": "node scripts/run-tests.mjs parse validate import",
-    "test": "node scripts/run-tests.mjs"
+    "shape": "node scripts/check-shape.mjs",
+    "test": "node scripts/check-shape.mjs && node scripts/run-tests.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "5.6.1",

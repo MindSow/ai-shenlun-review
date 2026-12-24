@@ -22,66 +22,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { RUNTIME_ROOTS, RUNTIME_ROOT_FILES, SKIP_WALK, toPosix, isDevPath, isRuntimePath, walkFiles, runtimeFiles } from './runtime-files.mjs'
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_REPO = 'C:/github-export/ai-shenlun-review'
 const DEFAULT_WORKSPACE = SCRIPT_ROOT
-const RUNTIME_ROOTS = ['functions', 'shared', 'src', 'scripts']
-const RUNTIME_ROOT_FILES = [
-  'package.json',
-  'pnpm-lock.yaml',
-  'cloudbaserc.json',
-  'cloudbase.app.json',
-  'index.html',
-  'vite.config.js'
-]
-const SKIP_WALK = new Set(['node_modules', 'dist', '.git'])
-
-function toPosix(rel) {
-  return rel.split(path.sep).join('/')
-}
-
-/** 开发资料：不进云端源码包（只存在于 Git 仓库 / 本地） */
-function isDevPath(rel) {
-  const r = toPosix(rel)
-  if (/\.md$/i.test(r)) return true
-  if (r.startsWith('.github/') || r.startsWith('docs/')) return true
-  if (r === '.gitignore' || r === '.gitattributes' || r === '.gitmodules') return true
-  if (r.startsWith('node_modules/') || r.startsWith('dist/')) return true
-  if (r.startsWith('scripts/rubric/__tests__/')) return true
-  if (r.startsWith('scripts/rubric/samples/')) return true
-  if (r.startsWith('scripts/_')) return true // 临时脚本（_*.mjs/cjs）
-  return false
-}
-
-/** 运行时文件：放行目录 + 排除开发资料 */
-function isRuntimePath(rel) {
-  const r = toPosix(rel)
-  if (isDevPath(r)) return false
-  if (RUNTIME_ROOT_FILES.includes(r)) return true
-  return RUNTIME_ROOTS.some((root) => r === root || r.startsWith(root + '/'))
-}
-
-function walkFiles(rootDir) {
-  const out = []
-  const visit = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory()) {
-        if (SKIP_WALK.has(entry.name)) continue
-        visit(path.join(dir, entry.name))
-      } else if (entry.isFile()) {
-        const full = path.join(dir, entry.name)
-        out.push(toPosix(path.relative(rootDir, full)))
-      }
-    }
-  }
-  visit(rootDir)
-  return out
-}
-
-function runtimeFiles(rootDir) {
-  return walkFiles(rootDir).filter(isRuntimePath).sort()
-}
 
 function copyIfChanged(srcRoot, dstRoot, rel) {
   const from = path.join(srcRoot, rel)

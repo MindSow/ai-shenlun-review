@@ -80,7 +80,8 @@ jobs:
           for (const req of required) {
             if (!tracked.includes(req)) errors.push('缺少必需文件: ' + req)
           }
-          if (tracked.length > 512) errors.push('文件数超过 512: ' + tracked.length)
+          if (tracked.length > 500) errors.push('文件数超过 500: ' + tracked.length)
+          if (tracked.length >= 450) console.log('WARN 文件数接近上限: ' + tracked.length + '/500')
 
           for (const rel of tracked) {
             if (/(^|\/)\./.test(rel)) errors.push('隐藏路径（平台禁止）: ' + rel)
@@ -99,7 +100,7 @@ jobs:
               errors.push('平台注入文件不得提交: ' + rel)
             }
           }
-          if (total > 4 * 1024 * 1024) errors.push('源码总量超过 4 MiB: ' + total + ' bytes')
+          if (total > Math.min(4 * 1024 * 1024, 4000000)) errors.push('源码总量超过 4MB: ' + total + ' bytes')
           if (tracked.some((rel) => rel.includes('__tests__')) || tracked.some((rel) => rel.startsWith('docs/'))) {
             errors.push('云端源码包混入了测试或文档')
           }
@@ -133,8 +134,9 @@ jobs:
           for (const rel of entries) total += fs.statSync(path.join('cloud-stage', rel)).size
           const zipBytes = fs.statSync('ai-shenlun-review-deploy.zip').size
           console.log(`files=${entries.length} uncompressed=${total} zip=${zipBytes}`)
-          if (entries.length > 512) throw new Error('文件数超过 512')
-          if (total > 4 * 1024 * 1024) throw new Error('解压源码总量超过 4 MiB')
+          if (entries.length > 500) throw new Error('文件数超过 500')
+          if (entries.length >= 450) console.log('WARN 文件数接近上限: ' + entries.length + '/500')
+          if (total > Math.min(4 * 1024 * 1024, 4000000)) throw new Error('解压源码总量超过 4MB')
           if (zipBytes > 12 * 1024 * 1024) throw new Error('ZIP 超过 12 MiB')
           NODE
           rm -f zip-entries.txt cloud-files.txt

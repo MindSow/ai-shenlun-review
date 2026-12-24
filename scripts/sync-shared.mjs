@@ -48,6 +48,15 @@ const RUNTIME_SKIP = {
 /** 运行时契约 JSON：api 状态机需要 submission.json；student-api 运行时不用任何契约 JSON */
 const CONTRACT_FILES_FOR = { api: ['submission.json'], student: [] }
 
+/** 导出清单给测试用（sharedKernel.test 不再各写一份，避免改一份忘一份） */
+export const LISTS = {
+  API_ONLY_PREFIXES,
+  STUDENT_ONLY_PREFIXES,
+  FRONTEND_ESM_FILES,
+  RUNTIME_SKIP,
+  CONTRACT_FILES_FOR
+}
+
 function matchesPrefix(relPosix, prefixes) {
   return prefixes.some(function (prefix) {
     return relPosix === prefix || relPosix.indexOf(prefix + '/') === 0
@@ -196,4 +205,7 @@ function main() {
   console.log('[sync-shared] synced shared/backend + shared/contracts -> 2 functions + src/lib/shared')
 }
 
-main()
+// 仅在直接执行（node scripts/sync-shared.mjs）时同步；被测试 import 时只导出 LISTS
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main()
+}

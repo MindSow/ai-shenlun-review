@@ -40,8 +40,9 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
-const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + read('functions/api/handlers/submission.js')
+import { bundle, tree, fnSource } from './_helpers/source.mjs'
+const SERVER = bundle(['functions/student-api/kernel.js', 'functions/student-api/actions.js', 'functions/student-api/server.js']) + '\n' + tree('functions/student-api/actions')
+const API = bundle(['functions/api/index.js', 'functions/api/kernel.js', 'functions/api/handlers/report.js', 'functions/api/handlers/paper.js', 'functions/api/handlers/submission.js']) + '\n' + tree('functions/api/handlers/paper')
 const CLIENT = read('src/lib/api.js')
 const STUDENT_SUBMIT = read('src/pages/student/StudentPaperSubmit.jsx')
 const STUDENT_DETAIL = read('src/pages/student/StudentPaperDetail.jsx')
@@ -569,19 +570,22 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(uploadFn, /setLocalPages\(next\)/, '选择图片后只更新本地缓存')
   assert.ok(!/createPaperSubmission|addPaperSubmissionPage|autoProcessPaperPage|submitPaperSubmission/.test(uploadFn), '选择图片阶段不写数据库')
   // 点击「提交整卷」：先逐页做清晰度等质量检查（不写库），通过后才写库提交；后台处理与学员端无关
-  const submitFn = STUDENT_SUBMIT.slice(STUDENT_SUBMIT.indexOf('async function handleSubmitPaper'), STUDENT_SUBMIT.indexOf('return ('))
-  assert.match(submitFn, /await checkPaperImageQuality\(page\.dataUrl\)/, '提交前逐页调用服务端质量检查')
-  assert.match(submitFn, /正在检查第 \$\{i \+ 1\} \/ \$\{localPages\.length\} 页清晰度/, '检查时提示当前页清晰度检查')
-  assert.ok(submitFn.indexOf('checkPaperImageQuality') < submitFn.indexOf('createPaperSubmission(paperKey)'), '质量检查在写库之前')
-  assert.match(submitFn, /第 \$\{i \+ 1\} \/ \$\{localPages\.length\} 页：\$\{message\}/, '质量不合格时返回第几页与具体原因')
-  assert.match(submitFn, /createPaperSubmission\(paperKey\)/, '检查通过后才创建整卷提交')
+  const submitFn = STUDENT_SUBMIT.slice(STUDENT_SUBMIT.indexOf('async function handleSubmitPaper'), STUDENT_SUBMIT.indexOf('\n  return ('))
+  // 质检已并入服务端：page.add 写入前逐页判定（不合格返回「第 N 页：原因」），submit 读 page_quality 缓存复核；
+  // 前端不再单独发 checkImage 往返（同一张图只解码一次）
+  assert.ok(!/checkPaperImageQuality\(/.test(submitFn), '前端不再在提交前单独调用 checkImage')
+  assert.ok(!/正在检查第/.test(submitFn), '不再有前端逐页检查提示')
+  assert.match(submitFn, /addPaperSubmissionPage\(parentId, \{/, '逐页写入图片（page.add 内含服务端质检）')
+  assert.match(submitFn, /createPaperSubmission\(paperKey\)/, '创建整卷提交')
+  assert.match(submitFn, /submitPaperSubmission\(\s*parentId,/, '提交整卷（服务端二次复核）')
+  assert.match(submitFn, /整卷已提交成功/, '写库成功即提示提交成功')
   assert.match(submitFn, /addPaperSubmissionPage\(parentId, \{/, '通过后逐页写入图片')
   assert.match(submitFn, /submitPaperSubmission\(\s*parentId,/, '把图片与提交记录写入数据库')
   assert.ok(!/autoProcessPaperPage|finalizePaperSubmission|processSubmittedPaper|tickPaperSubmission|retryPaperBackground/.test(submitFn), '学员提交不触发也不轮询后台处理')
   assert.match(submitFn, /整卷已提交成功/, '写库成功即提示提交成功')
   assert.match(submitFn, /无需停留本页/, '提示学员无需停留')
   assert.match(submitFn, /removePaperSubmission\(parentId\)/, '写库中途失败时清理本次创建的记录')
-  assert.match(STUDENT_SUBMIT, /import \{\s*addPaperSubmissionPage,\s*checkPaperImageQuality,\s*createPaperSubmission,\s*removePaperSubmission,\s*submitPaperSubmission\s*\} from '\.\.\/\.\.\/lib\/api\.js'/, '学员面板只引入上传/质量检查/提交接口')
+  assert.match(STUDENT_SUBMIT, /import \{\s*addPaperSubmissionPage,\s*createPaperSubmission,\s*removePaperSubmission,\s*submitPaperSubmission\s*\} from '\.\.\/\.\.\/lib\/api\.js'/, '学员面板只引入上传/提交接口（质检由服务端负责）')
   assert.ok(!/paperProcessing|processSubmittedPaper|isRecordProcessing|canRetryRecord/.test(STUDENT_SUBMIT), '学员面板不再牵扯后台处理')
   assert.ok(!/paperProcessing|processSubmittedPaper|isRecordProcessing|canRetryRecord|retryPaperProcessing/.test(STUDENT_DETAIL), '学员试卷详情不再牵扯后台处理')
   assert.ok(!/paperProcessing/.test(read('src/lib/api.js')), '前端接口层不再提供学员侧后台处理轮询/重试')
@@ -956,10 +960,11 @@ test('切分前自动转正接入后端：先校验不合法不旋转、转正�
   assert.match(finalizeFn, /pd\.orientation_checked === true/, '页面未完成方向检测时不切分')
   assert.match(finalizeFn, /AUTO_ANALYZE_NOT_READY/, '未完成检测/识别时明确待重试，不猜测方向')
 
-  const orientFn = SERVER.slice(
-    SERVER.indexOf('async function readOrientationVisionRuntime'),
-    SERVER.indexOf('async function actionPaperSubmissionView')
-  )
+  // 批次 0：跨段切片加锚点守卫 —— 两个锚点必须都在（拆分搬走后不返回空串、否定断言不会对空串恒真）
+  const orientStart = SERVER.indexOf('async function readOrientationVisionRuntime')
+  const orientEnd = SERVER.indexOf('async function actionPaperSubmissionView')
+  assert.ok(orientStart >= 0 && orientEnd > orientStart, '方向检测段锚点存在（readOrientationVisionRuntime … actionPaperSubmissionView）')
+  const orientFn = SERVER.slice(orientStart, orientEnd)
   assert.match(orientFn, /readOrientationVisionRuntime\(\)/, '优先读取 OCR 视觉模型配置')
   assert.match(orientFn, /model_registry_config/, '从模型注册表读取 ocr_vision 绑定')
   assert.match(orientFn, /OCR_VISION_ENDPOINT/, '未绑定回退 OCR_VISION_* 环境变量')
@@ -969,7 +974,9 @@ test('切分前自动转正接入后端：先校验不合法不旋转、转正�
   assert.match(orientFn, /auto_rotate: decision\.rotate/, '记录自动旋转角度')
   assert.match(orientFn, /rebaseCropAfterTrimAndRotation\(/, '裁切坐标随旋转与去边同步换算')
   assert.match(orientFn, /AUTO_VISION_NOT_CONFIGURED/, '未配置视觉模型时明确报错，不猜测方向')
-  assert.ok(!/rotationFromDimensions|dimension_heuristic'/.test(orientFn.slice(0, orientFn.indexOf('async function autoOrientPaperPages'))), '读模型配置阶段不再出现尺寸兜底')
+  const autoOrientAt = orientFn.indexOf('async function autoOrientPaperPages')
+  assert.ok(autoOrientAt > 0, 'autoOrientPaperPages 锚点存在于方向检测段内')
+  assert.ok(!/rotationFromDimensions|dimension_heuristic'/.test(orientFn.slice(0, autoOrientAt)), '读模型配置阶段不再出现尺寸兜底')
   assert.match(orientFn, /mapWithConcurrency\(pending, 3/, '视觉方向检测并发受限，避免超时')
   assert.match(orientFn, /paper_auto_rotate/, '写自动旋转审计事件')
   assert.match(SERVER, /'paper\.submission\.page\.update': \{ handler: actionPaperSubmissionPageUpdate, anonymous: false \}/, '裁剪更新接口仍保留')
@@ -2091,4 +2098,19 @@ test('切图准确性校验层：输出前二次视觉校对 + 校对结果合�
   assert.match(server, /auto_assign_verified: Boolean\(result && result\.verifyApplied\)/, '页面记录 auto_assign_verified')
   assert.match(server, /auto_assign_verified: false,\s*\n\s*auto_assign_verified_at: null/, '重置识别时清空校对标记')
   assert.match(server, /try \{[\s\S]{0,600}timeout: 'AUTO_VERIFY_TIMEOUT'[\s\S]{0,500}\} catch \(error\) \{\s*\n\s*return null/, '校对失败/超时返回 null 沿用初版，不阻断')
+})
+
+test('质检只做一次：page.add 存 page_quality 缓存、submit 读缓存复核、page.update 改图补质检', () => {
+  const server = read('functions/student-api/actions.js')
+  // page.add：写入前质检，并把结果存进页面数据（供 submit 复用，不重复解码）
+  assert.match(server, /page_quality: \{\s*\n\s*passed: pageQuality\.passed === true,/, 'page.add 质检后把结果写入 page_quality')
+  // page.update：改图也要重新质检并刷新缓存
+  assert.match(server, /const updatedQuality = paperQualityLib\.analyzeImageQuality\(parsedImage\.dataUrl\)/, 'page.update 改图后重新质检')
+  assert.match(server, /passed: updatedQuality\.passed === true,/, 'page.update 刷新 page_quality 缓存')
+  // submit：优先读缓存，缺失才回退解码
+  assert.match(server, /const cached = qpd\.page_quality && typeof qpd\.page_quality === 'object' \? qpd\.page_quality : null/, 'submit 读 page_quality 缓存')
+  assert.match(server, /\? cached\s*\n\s*: paperQualityLib\.analyzeImageQuality\(String\(qpd\.image_data \|\| ''\)\)/, '缓存缺失时回退到实际解码判定（老数据兼容）')
+  // 前端不再单独发 checkImage
+  const page = read('src/pages/student/StudentPaperSubmit.jsx')
+  assert.ok(!/checkPaperImageQuality/.test(page), '学员提交页不再引入/调用 checkImage')
 })

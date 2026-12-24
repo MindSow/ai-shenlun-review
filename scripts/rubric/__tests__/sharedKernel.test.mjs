@@ -24,11 +24,13 @@ function walk(rel) {
   return out
 }
 
-const API_ONLY = ['grading', 'report', 'review', 'rubric', 'paper', 'config.js', 'model/modelRegistry.js', 'model/routing.js', 'model/ping.js', 'imaging/ocrText.js']
-const STUDENT_ONLY = ['model/vision.js', 'imaging/paperOrientation.js', 'imaging/paperAutoAssign.js', 'imaging/paperQuality.js']
-/** 仅测试/契约校验使用、运行时不需要的内核文件：不复制进函数包（与 scripts/sync-shared.mjs 的 RUNTIME_SKIP 一致） */
-const RUNTIME_SKIP_API = ['contracts/actionSchema.js', 'report/radarSpec.js']
-const RUNTIME_SKIP_STUDENT = ['contracts/actionSchema.js', 'submission/state.js']
+// 清单单一来源：与 scripts/sync-shared.mjs 共用同一份（不再各写一份，避免改一份忘一份）
+import { LISTS } from '../../sync-shared.mjs'
+import { tree } from './_helpers/source.mjs'
+const API_ONLY = LISTS.API_ONLY_PREFIXES
+const STUDENT_ONLY = LISTS.STUDENT_ONLY_PREFIXES
+const RUNTIME_SKIP_API = LISTS.RUNTIME_SKIP.api
+const RUNTIME_SKIP_STUDENT = LISTS.RUNTIME_SKIP.student
 const matchPrefix = (rel, list) => list.some((p) => rel === p || rel.startsWith(p + '/'))
 
 test('共享内核与契约单一来源：shared 同步两端副本与前端生成物，重复副本已清零', () => {
@@ -152,9 +154,13 @@ test('两个云函数入口可加载并响应，入口 ≤300 行且只保留装
     return orig.apply(this, arguments)
   }
   try {
+    // 清掉 functions/ 下全部 require 缓存（拆分子文件后，子文件 require 的 kernel 也要清，否则会缓存旧 kernel）
     for (const rel of ['functions/api/kernel.js', 'functions/api/index.js', 'functions/student-api/kernel.js', 'functions/student-api/actions.js', 'functions/student-api/server.js']) {
       const full = require.resolve(path.join(ROOT, rel))
       delete require.cache[full]
+    }
+    for (const key of Object.keys(require.cache)) {
+      if (key.startsWith(path.join(ROOT, 'functions') + path.sep)) delete require.cache[key]
     }
     const api = require(path.join(ROOT, 'functions/api/index.js'))
     const unknown = await api.main({ action: 'not.exists' })
@@ -188,30 +194,52 @@ test('后端装配：8 组 handler 按依赖顺序注入、模块依赖完整，
   for (const fn of ['query', 'queryAll', 'insertRow', 'patchData', 'writeAudit', 'requireStaffRole', 'requireStudent', 'resolveActor', 'visibleClassIdsFor', 'applyTransition']) {
     assert.ok(new RegExp('(?:async )?function ' + fn + '\\(').test(rt), 'kernel 缺少 ' + fn)
   }
-  const files = fs.readdirSync(path.join(ROOT, 'functions/api/handlers')).filter((f) => f.endsWith('.js'))
-  assert.equal(files.length, 8)
+  // 批次 0 起：顶层可以是 x.js 或 x/ 目录（组名集合必须等于 8 组）；子目录内的 .js 属于该组
+  const topEntries = fs.readdirSync(path.join(ROOT, 'functions/api/handlers'), { withFileTypes: true })
+  const jsGroups = topEntries.filter((e) => e.isFile() && e.name.endsWith('.js')).map((e) => e.name.replace(/\.js$/, ''))
+  const dirGroups = topEntries.filter((e) => e.isDirectory()).map((e) => e.name)
+  const groupSet = new Set([...jsGroups, ...dirGroups])
+  assert.deepEqual([...groupSet].sort(), [...order].sort(), 'handlers 顶层组名集合应等于 8 组（x.js 或 x/ 目录）')
+  assert.equal(topEntries.filter((e) => e.isDirectory() && !order.includes(e.name)).length, 0, 'handlers 下不得出现非 8 组目录')
   for (const group of order) {
     const file = group + '.js'
-    const mod = read('functions/api/handlers/' + file)
-    // 允许的仅限函数内懒加载的重型 OCR 库（../lib/ocr），不得直连 DB/SDK/shared 内核
+    // 组文本 = 顶层文件 + 同组子目录（拆分后 handler 在子目录里）
+    const mod = read('functions/api/handlers/' + file) + '\n' + tree('functions/api/handlers/' + group)
+    // 允许的 require：函数内懒加载的重型 OCR 库（../lib/ocr）+ 同组子文件（./<group>/...）；
+    // 子文件只允许 require 同组子文件（./x/*），不得 require 别的组、kernel 或 shared
     const reqs = [...mod.matchAll(/require\('([^']+)'\)/g)].map(function (m) { return m[1] })
-    assert.deepEqual(reqs.filter(function (r) { return !r.startsWith('../lib/ocr') }), [], file + ' handler 组不得直接 require（仅允许懒加载 OCR 库）')
+    const allowedReq = (r) => r.startsWith('../lib/ocr') || r.startsWith('./' + group + '/')
+    assert.deepEqual(reqs.filter((r) => !allowedReq(r)), [], file + ' handler 组不得直接 require（仅允许懒加载 OCR 库 + 同组子文件）')
+    if (!exists('functions/api/handlers/' + group)) continue
+    for (const sub of walk('functions/api/handlers/' + group)) {
+      const subSrc = read('functions/api/handlers/' + group + '/' + sub)
+      const subReqs = [...subSrc.matchAll(/require\('([^']+)'\)/g)].map(function (m) { return m[1] })
+      for (const r of subReqs) {
+        if (r.startsWith('./')) continue // 同组内相对引用
+        assert.fail('handlers/' + group + '/' + sub + ' 不得 require 外部模块：' + r)
+      }
+    }
     for (const r of reqs) assert.ok(fs.existsSync(path.join(ROOT, 'functions/api/handlers', r)) || fs.existsSync(path.join(ROOT, 'functions/api/handlers', r + '.js')) || fs.existsSync(path.join(ROOT, 'functions/api/handlers', r, 'index.js')), file + ' 懒加载路径不存在：' + r)
     // rdb/tableOf 等由 kernel 注入（在 deps 清单中），这里只禁止直接 require SDK 或内部共享副本
     assert.ok(!/require\('@cloudbase|require\('cloudbase|require\('\.\.\/lib\/shared|require\('\.\/lib\/shared/.test(mod), file + ' 不得直接 require DB/SDK/共享副本')
     assert.ok(!/cloudbase\.init\(/.test(mod), file + ' 不得初始化 SDK')
     const factoryStart = mod.indexOf('function create')
-    assert.ok(factoryStart > 0)
-    const body = mod.slice(factoryStart)
-    const depBlock = body.slice(body.indexOf('const {'), body.indexOf('} = deps || {}'))
-    const deps = new Set([...depBlock.matchAll(/^\s{4}([A-Za-z0-9_$]+),?$/gm)].map((m) => m[1]))
+    assert.ok(factoryStart > 0, file + ' 缺少 create 工厂')
+    // 解构块可能出现在顶层文件或子目录文件里：在整组文本（mod）里找所有 `const {…} = deps || {}`，逐个校验依赖来源
+    const depBlocks = [...mod.matchAll(/const \{([\s\S]*?)\} = deps \|\| \{\}/g)].map((m) => m[1])
+    assert.ok(depBlocks.length > 0, file + ' 组内至少应有一处 deps 解构（防止校验空跑）')
+    const deps = new Set()
+    for (const blk of depBlocks) {
+      for (const m of blk.matchAll(/^\s{4}([A-Za-z0-9_$]+),?$/gm)) deps.add(m[1])
+    }
     const missing = [...deps].filter((d) => !available.has(d))
     assert.deepEqual(missing, [], file + ' 依赖没有来源：' + missing.join(','))
-    const retAt = body.lastIndexOf('\n  return {\n')
+    const topMod = read('functions/api/handlers/' + file)
+    const retAt = topMod.lastIndexOf('\n  return {\n')
     assert.ok(retAt > 0)
-    const retEnd = body.lastIndexOf('\n  }\n}')
+    const retEnd = topMod.lastIndexOf('\n  }\n}')
     assert.ok(retEnd > retAt)
-    for (const name of body.slice(retAt + 12, retEnd).split('\n').map((x) => x.trim().replace(/,$/, '')).filter(Boolean)) available.add(name)
+    for (const name of topMod.slice(retAt + 12, retEnd).split('\n').map((x) => x.trim().replace(/,$/, '')).filter(Boolean)) available.add(name)
   }
 })
 
@@ -298,4 +326,36 @@ test('文档与代码不漂移：坑账连续、契约表齐备、入口行数�
   const studentLines = read('functions/student-api/server.js').split('\n').length
   assert.ok(h.includes('**' + apiLines + ' 行**') || h.includes(apiLines + ' 行'), 'HANDOFF 应记录 api 入口行数 ' + apiLines)
   assert.ok(h.includes('**' + studentLines + ' 行**') || h.includes(studentLines + ' 行'), 'HANDOFF 应记录学员入口行数 ' + studentLines)
+})
+
+test('定时触发器（queue tick）：cloudbaserc 有 api 的 timer 触发器，事件不走 HANDLERS，直接调队列推进', () => {
+  const rc = JSON.parse(read('cloudbaserc.json'))
+  const api = rc.functions.find((f) => f.name === 'api')
+  assert.ok(Array.isArray(api.triggers) && api.triggers.length > 0, 'api 应配置定时触发器')
+  const timer = api.triggers.find((t) => t.type === 'timer')
+  assert.ok(timer, '存在 type=timer 的触发器')
+  assert.ok(typeof timer.config === 'string' && timer.config.length > 0, 'timer 需要有 cron 配置')
+
+  const idx = read('functions/api/index.js')
+  assert.match(idx, /evt\.Type === 'Timer'/, '入口识别 CloudBase 定时事件')
+  assert.match(idx, /handlePaperProcessingQueueTick/, '定时事件转给队列推进 handler')
+  assert.ok(!/paper\.processing\.queue['"]?\s*:/.test(idx), 'HANDLERS 不新增对外 action（不破契约）')
+  const paper = read('functions/api/handlers/paper.js')
+  assert.match(paper, /async function handlePaperProcessingQueueTick\(payload\)/, '队列推进 handler')
+  assert.match(paper, /kickStudentPaperQueue\(waitMs\)/, '复用内部签名调用 paper.processing.queue')
+  assert.match(paper, /const fans = Math\.min\(Math\.max\(Number\(payload && payload\.fanout\) \|\| 4, 1\), 5\)/, '并发风扇 4（1–5 可调）')
+  assert.match(paper, /Promise\.all\(calls\)/, '并行触发多实例')
+  assert.match(paper, /handlePaperProcessingQueueTick,/, 'handler 从 createPaperHandlers 导出')
+})
+
+test('check-shape：行数只报告不 fail（默认 exit 0），包体预算在限内；--strict 才 fail', () => {
+  const { spawnSync } = require('node:child_process')
+  const normal = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check-shape.mjs')], { cwd: ROOT, encoding: 'utf8' })
+  assert.equal(normal.status, 0, 'check-shape 默认不应 fail：\n' + normal.stderr)
+  assert.match(normal.stdout, /\[shape\] 运行时包：files=\d+\/500/, '输出包体预算')
+  assert.match(normal.stdout, /bytes=\d+\.\d+\/\d+\.\d+ MiB/, '输出 bytes=…/… MiB')
+  const strict = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check-shape.mjs'), '--strict'], { cwd: ROOT, encoding: 'utf8' })
+  assert.notEqual(strict.status, 0, '--strict 下超线文件应导致 fail（当前仓库确有超线文件）')
+  // 运行时包必须包含 runtime-files.mjs（check-shape 与 sync-git 共用），但不含 check-shape 本身
+  assert.match(normal.stdout, /max=\d+ KB/, '输出最大文件')
 })
