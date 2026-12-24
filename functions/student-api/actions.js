@@ -3074,6 +3074,15 @@ async function actionPaperSubmissionPageAdd(payload) {
     original_width: width,
     original_height: height,
     original_size: parsedImage.bytes,
+    // 上传时的质量检查结果（metrics）：submit 复核时直接读缓存，避免同一张图重复解码
+    page_quality: {
+      passed: pageQuality.passed === true,
+      code: pageQuality.code || '',
+      message: pageQuality.message || '',
+      metrics: pageQuality.metrics || {},
+      reasons: pageQuality.reasons || [],
+      checked_at: at
+    },
     ocr_text: '',
     page_role: paperSubmissionLib.PAPER_PAGE_ROLE_SOURCE,
     source: 'student_paper_photo',
@@ -3194,6 +3203,15 @@ async function actionPaperSubmissionPageUpdate(payload) {
   const at = new Date().toISOString()
   const width = Math.max(0, Math.min(20000, Math.round(Number(payload.width) || 0)))
   const height = Math.max(0, Math.min(20000, Math.round(Number(payload.height) || 0)))
+  // 改图（旋转/裁剪）也要重新质检：否则 submit 会读到旧的 page_quality 缓存，漏掉改后不合格的图
+  const updatedQuality = paperQualityLib.analyzeImageQuality(parsedImage.dataUrl)
+  if (!updatedQuality.passed) {
+    return fail(updatedQuality.code || 'IMAGE_QUALITY_REJECTED', updatedQuality.message || '图片质量不符合识别要求，请重拍', {
+      page_id: pageId,
+      metrics: updatedQuality.metrics,
+      reasons: updatedQuality.reasons || []
+    })
+  }
   const updated = await db
     .from(pagesTable)
     .update({
@@ -3207,6 +3225,14 @@ async function actionPaperSubmissionPageUpdate(payload) {
         width: width || pageData.width || 0,
         height: height || pageData.height || 0,
         size: parsedImage.bytes,
+        page_quality: {
+          passed: updatedQuality.passed === true,
+          code: updatedQuality.code || '',
+          message: updatedQuality.message || '',
+          metrics: updatedQuality.metrics || {},
+          reasons: updatedQuality.reasons || [],
+          checked_at: at
+        },
         image_updated_at: at
       }),
       updated_at: at
@@ -3638,10 +3664,16 @@ async function actionPaperSubmissionSubmit(payload) {
   if (!pages.length) {
     return fail('NO_PAGES', '还没有可提交的作答图片，请先上传整卷图片', { submission_id: parentId })
   }
-  // 提交前再次校验每页质量：不合格的图片不允许进入后台识别队列
+  // 提交前再次校验每页质量：不合格的图片不允许进入后台识别队列。
+  // 上传时 page.add / page.update 已做过质检并写了 page_quality 缓存，这里优先读缓存（不再重复解码）；
+  // 缓存缺失（老数据/被改图）时回退到实际解码判定。
   for (let qi = 0; qi < pages.length; qi += 1) {
     const qpd = paperPageDataOf(pages[qi])
-    const qCheck = paperQualityLib.analyzeImageQuality(String(qpd.image_data || ''))
+    const cached = qpd.page_quality && typeof qpd.page_quality === 'object' ? qpd.page_quality : null
+    const qCheck =
+      cached && typeof cached.passed === 'boolean'
+        ? cached
+        : paperQualityLib.analyzeImageQuality(String(qpd.image_data || ''))
     if (!qCheck.passed) {
       const qNo = Number(qpd.page_no) || qi + 1
       return fail(qCheck.code || 'IMAGE_QUALITY_REJECTED', '第 ' + qNo + ' 页：' + (qCheck.message || '图片质量不符合识别要求，请重拍'), {

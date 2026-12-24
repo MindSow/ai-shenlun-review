@@ -106,6 +106,44 @@ function computeLumaMetrics(rgba, width, height) {
   return { mean: mean, contrast: contrast, sharpness: sharpness }
 }
 
+
+/**
+ * 纯判定：给指标（metrics）与阈值（limits）返回 { passed, code, message, reasons }。
+ * 从 analyzeImageQuality 里抽出来，便于单独测试与复用（同阈值、同优先级）。
+ */
+function judgeQuality(metrics, limits) {
+  const m = metrics && typeof metrics === 'object' ? metrics : {}
+  const lim = Object.assign({}, QUALITY_LIMITS, limits && typeof limits === 'object' ? limits : {})
+  const width = Number(m.width) || 0
+  const height = Number(m.height) || 0
+  const shortSide = Number.isFinite(Number(m.short_side)) ? Number(m.short_side) : Math.min(width, height)
+  const brightness = m.brightness === null || m.brightness === undefined ? null : Number(m.brightness)
+  const contrast = m.contrast === null || m.contrast === undefined ? null : Number(m.contrast)
+  const sharpness = m.sharpness === null || m.sharpness === undefined ? null : Number(m.sharpness)
+  const reasons = []
+  if (width < lim.minWidth || height < lim.minHeight || shortSide < lim.minShortSide) {
+    reasons.push({ code: QUALITY_CODES.TOO_SMALL, message: QUALITY_MESSAGES[QUALITY_CODES.TOO_SMALL] })
+  }
+  if (contrast !== null && contrast < lim.minContrast) {
+    reasons.push({ code: QUALITY_CODES.BLANK, message: QUALITY_MESSAGES[QUALITY_CODES.BLANK] })
+  } else if (brightness !== null && brightness < lim.minBrightness) {
+    reasons.push({ code: QUALITY_CODES.TOO_DARK, message: QUALITY_MESSAGES[QUALITY_CODES.TOO_DARK] })
+  } else if (brightness !== null && brightness > lim.maxBrightness) {
+    reasons.push({ code: QUALITY_CODES.OVEREXPOSED, message: QUALITY_MESSAGES[QUALITY_CODES.OVEREXPOSED] })
+  }
+  if (sharpness !== null && sharpness < lim.minSharpness) {
+    reasons.push({ code: QUALITY_CODES.BLURRY, message: QUALITY_MESSAGES[QUALITY_CODES.BLURRY] })
+  }
+  if (!reasons.length) return { passed: true, code: '', message: '', reasons: [] }
+  const primary =
+    CROP_PRIORITY.map(function (code) {
+      return reasons.find(function (item) {
+        return item.code === code
+      })
+    }).filter(Boolean)[0] || reasons[0]
+  return { passed: false, code: primary.code, message: primary.message, reasons: reasons }
+}
+
 /**
  * 对一张作答图片做质量分析。返回：
  * { passed, code, message, metrics, reasons: [{code,message}] }
@@ -173,35 +211,13 @@ function analyzeImageQuality(dataUrl, options) {
   metrics.contrast = round2(luma.contrast)
   metrics.sharpness = round2(luma.sharpness)
 
-  const reasons = []
-  if (width < limits.minWidth || height < limits.minHeight || shortSide < limits.minShortSide) {
-    reasons.push({ code: QUALITY_CODES.TOO_SMALL, message: QUALITY_MESSAGES[QUALITY_CODES.TOO_SMALL] })
-  }
-  if (luma.contrast < limits.minContrast) {
-    reasons.push({ code: QUALITY_CODES.BLANK, message: QUALITY_MESSAGES[QUALITY_CODES.BLANK] })
-  } else if (luma.mean < limits.minBrightness) {
-    reasons.push({ code: QUALITY_CODES.TOO_DARK, message: QUALITY_MESSAGES[QUALITY_CODES.TOO_DARK] })
-  } else if (luma.mean > limits.maxBrightness) {
-    reasons.push({ code: QUALITY_CODES.OVEREXPOSED, message: QUALITY_MESSAGES[QUALITY_CODES.OVEREXPOSED] })
-  }
-  if (luma.sharpness < limits.minSharpness) {
-    reasons.push({ code: QUALITY_CODES.BLURRY, message: QUALITY_MESSAGES[QUALITY_CODES.BLURRY] })
-  }
-  if (!reasons.length) {
-    return { passed: true, code: '', message: '', metrics: metrics, reasons: [] }
-  }
-  const primary =
-    CROP_PRIORITY.map(function (code) {
-      return reasons.find(function (item) {
-        return item.code === code
-      })
-    }).filter(Boolean)[0] || reasons[0]
+  const verdict = judgeQuality(metrics, limits)
   return {
-    passed: false,
-    code: primary.code,
-    message: primary.message,
+    passed: verdict.passed,
+    code: verdict.code,
+    message: verdict.message,
     metrics: metrics,
-    reasons: reasons
+    reasons: verdict.reasons
   }
 }
 
@@ -209,6 +225,8 @@ module.exports = {
   QUALITY_LIMITS,
   QUALITY_CODES,
   QUALITY_MESSAGES,
+  CROP_PRIORITY,
   computeLumaMetrics,
+  judgeQuality,
   analyzeImageQuality
 }

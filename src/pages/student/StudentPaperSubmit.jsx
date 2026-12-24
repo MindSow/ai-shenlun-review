@@ -21,7 +21,6 @@ import ErrorBanner from '../../components/ErrorBanner.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
 import {
   addPaperSubmissionPage,
-  checkPaperImageQuality,
   createPaperSubmission,
   removePaperSubmission,
   submitPaperSubmission
@@ -209,20 +208,8 @@ export default function StudentPaperSubmit({ paperKey, paperTitle, fallbackQuest
     setActionError(null)
     let parentId = ''
     try {
-      // 第一步：提交前只做清晰度/曝光/分辨率等质量检查（不写库、不触发后台处理）
-      for (let i = 0; i < localPages.length; i += 1) {
-        const page = localPages[i]
-        setProgress(`正在检查第 ${i + 1} / ${localPages.length} 页清晰度…`)
-        try {
-          await checkPaperImageQuality(page.dataUrl)
-        } catch (qualityError) {
-          const message = (qualityError && qualityError.message) || '图片质量不符合识别要求，请重拍'
-          throw Object.assign(new Error(`第 ${i + 1} / ${localPages.length} 页：${message}`), {
-            code: (qualityError && qualityError.code) || 'IMAGE_QUALITY_REJECTED'
-          })
-        }
-      }
-      // 第二步：检查通过才写入数据库（图片页 + 提交记录），并进入后台处理队列
+      // 质检由服务端负责：page.add 写入前就逐页判定（不合格返回「第 N 页：原因」），submit 再兜底校验一次。
+      // 前端不再单独发 checkImage 往返，避免同一张图被解码多次。
       const viewParent = view && view.parent && typeof view.parent === 'object' ? view.parent : null
       if (viewParent && String(viewParent.state || '') === 'draft' && (viewParent.id || viewParent._id)) {
         try {
@@ -391,7 +378,7 @@ export default function StudentPaperSubmit({ paperKey, paperTitle, fallbackQuest
         showIcon
         style={{ marginBottom: 10 }}
         message="未提交前只缓存在本页浏览器，不会写入数据库"
-        description="点击「提交整卷」后先检查每页清晰度/曝光/分辨率：不符合的会提示具体原因与页号，不写入数据库；全部通过才保存入库并进入后台处理队列，方向判断、识别题目与按题切图由后台完成，学员无需停留等待。刷新或关闭页面可能丢失未提交的图片。"
+        description="点击「提交整卷」后服务端会逐页检查清晰度/曝光/分辨率：不符合的会提示具体页号与原因并拒绝入库，需重拍或重选该页后再提交；全部通过才保存入库并进入后台处理队列，方向判断、识别题目与按题切图由后台完成，学员无需停留等待。刷新或关闭页面可能丢失未提交的图片。"
       />
 
       {pageList.length === 0 ? (

@@ -61,7 +61,8 @@ test('学员作业页：按试卷列表进入试卷详情，查看题目与提�
   assert.match(PAPER_SUBMIT, /MAX_PAPER_PAGES/, '整卷页数上限')
   assert.match(PAPER_SUBMIT, /compressAnswerImage\(file\)/, '上传前在浏览器压缩图片')
   assert.match(PAPER_SUBMIT, /submitPaperSubmission\(/, '点击「提交整卷」调用整卷提交接口')
-  assert.match(PAPER_SUBMIT, /checkPaperImageQuality\(/, '提交前校验每页图片质量')
+  // 提交前的逐页质检已并入服务端（page.add 写入前校验 + submit 读缓存复核）；前端不再单独发 checkImage 往返
+  assert.ok(!/checkPaperImageQuality\(/.test(PAPER_SUBMIT), '学员端不再单独发 checkImage 质检请求（由服务端负责）')
   assert.ok(!/recognizeAnswerImages|ocrRecognize/.test(PAPER_SUBMIT), '学员端只传图，不在上传时调用 OCR')
   assert.match(PAPER_SUBMIT, /图片只缓存在当前页面|未提交不写库|点击「提交整卷」后才会写入数据库/, '说明未提交不写库')
   assert.ok(!/<textarea\b|<\/textarea>|<input\b|<button\b|<select\b/.test(PAPER_SUBMIT), '只用 antd 控件，不用原生表单元素')
