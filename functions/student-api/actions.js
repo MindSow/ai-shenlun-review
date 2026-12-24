@@ -25,6 +25,7 @@ const {
   logInternalError,
   mergeForStudent,
   ok,
+  paperAnchorLib,
   paperAsyncUtil,
   paperAutoAssignLib,
   paperEnvelope,
@@ -38,7 +39,8 @@ const {
   requireStudent,
   sharedModelVision,
   sharedPageView,
-  tableOf
+  tableOf,
+  tencentOcrLib
 } = require('./kernel')
 
 async function actionAssignmentList(payload) {
@@ -1472,6 +1474,149 @@ async function readOrientationVisionRuntime() {
   return null
 }
 
+/**
+ * 腾讯云 OCR 题号锚点（路线1）运行时配置：
+ * 优先 app_config.ocr_tencent_config，其次 TENCENT_OCR_* 环境变量。
+ * mode 默认 off（不调用、不产生费用）：shadow=只记录锚点与视觉 crop 的偏差，不改切分结果；
+ * commit=探针 PASS 时用锚点切分替换视觉 crop。密钥只在服务端内存中使用，不写日志、不下发前端。
+ */
+async function readTencentAnchorRuntime() {
+  let cfg = null
+  try {
+    const { db } = await getDb()
+    const appConfig = await tableOf('app_config')
+    const rows = await queryRowsOrEmpty(
+      db.from(appConfig).select('*').eq('id', 'ocr_tencent_config').limit(1),
+      'tencent ocr config'
+    )
+    const row = rows.length ? rows[0] : null
+    cfg = row && row.data && typeof row.data === 'object' ? row.data : null
+  } catch (error) {
+    logInternalError('tencent ocr config read', error)
+  }
+  const pick = function (keys, envKey) {
+    if (cfg) {
+      for (let i = 0; i < keys.length; i += 1) {
+        const value = cfg[keys[i]]
+        if (value !== undefined && value !== null && String(value).trim() !== '') return String(value).trim()
+      }
+    }
+    return String(process.env[envKey] || '').trim()
+  }
+  const secretId = pick(['secret_id', 'secretId'], 'TENCENT_OCR_SECRET_ID')
+  const secretKey = pick(['secret_key', 'secretKey'], 'TENCENT_OCR_SECRET_KEY')
+  const region = pick(['region'], 'TENCENT_OCR_REGION') || 'ap-guangzhou'
+  const rawMode = pick(['mode'], 'TENCENT_OCR_MODE').toLowerCase()
+  const mode = rawMode === 'shadow' || rawMode === 'commit' ? rawMode : 'off'
+  const engine = pick(['engine'], 'TENCENT_OCR_ENGINE') === 'GeneralAccurateOCR' ? 'GeneralAccurateOCR' : 'GeneralHandwritingOCR'
+  const rawSample = Number(pick(['sample_rate', 'sampleRate'], 'TENCENT_OCR_SAMPLE_RATE'))
+  const sampleRate = Number.isFinite(rawSample) ? Math.min(1, Math.max(0, rawSample)) : 1
+  const rawTimeout = Number(pick(['timeout_ms', 'timeoutMs'], 'TENCENT_OCR_TIMEOUT_MS'))
+  const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout >= 1000 ? Math.min(rawTimeout, 20000) : 12000
+  const rawTol = Number(pick(['diff_tol_ratio', 'diffTolRatio'], 'TENCENT_OCR_DIFF_TOL'))
+  const diffTolRatio = Number.isFinite(rawTol) && rawTol > 0 ? rawTol : 0.02
+  if (mode === 'off' || !secretId || !secretKey) {
+    return { mode: 'off', configured: Boolean(secretId && secretKey), engine: engine, sampleRate: 0, region: region, timeoutMs: timeoutMs }
+  }
+  return {
+    mode: mode,
+    configured: true,
+    engine: engine,
+    secretId: secretId,
+    secretKey: secretKey,
+    region: region,
+    sampleRate: sampleRate,
+    timeoutMs: timeoutMs,
+    diffTolRatio: diffTolRatio,
+    source: cfg && (cfg.secret_id || cfg.secretId) ? 'app_config' : 'env'
+  }
+}
+
+/** 影子抽样：按 pageId 稳定哈希，同一页每次结论一致（便于复现与对账） */
+function stableSample(id, rate) {
+  const p = Number(rate)
+  if (!Number.isFinite(p)) return true
+  if (p >= 1) return true
+  if (p <= 0) return false
+  const text = String(id || '')
+  let hash = 0
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) % 1000003
+  return hash % 1000 < Math.round(p * 1000)
+}
+
+/**
+ * 对已转正的最终页跑一次腾讯云 OCR 题号锚点探针（每页 1 次调用）。
+ * 返回可直接落库的审计对象：verdict / anchors / cuts / gates / items / 与视觉 crop 的 diff。
+ * 任何失败都只影响本条审计，不阻断视觉链路（由调用方 catch）。
+ */
+async function runTencentAnchorProbe(runtime, dataUrl, pageMeta, questions) {
+  const startedAt = Date.now()
+  const meta = pageMeta && typeof pageMeta === 'object' ? pageMeta : {}
+  const base64 = tencentOcrLib.extractBase64(dataUrl)
+  if (!base64) {
+    return {
+      mode: runtime.mode,
+      algo_version: paperAnchorLib.ANCHOR_ALGO_VERSION,
+      engine: runtime.engine,
+      verdict: 'ERROR',
+      error: 'OCR_TENCENT_NO_IMAGE',
+      at: new Date().toISOString()
+    }
+  }
+  const callOptions = {
+    imageBase64: base64,
+    secretId: runtime.secretId,
+    secretKey: runtime.secretKey,
+    region: runtime.region,
+    timeoutMs: runtime.timeoutMs
+  }
+  const response = runtime.engine === 'GeneralAccurateOCR'
+    ? await tencentOcrLib.recognizeAccurate(callOptions)
+    : await tencentOcrLib.recognizeHandwriting(callOptions)
+  const detections = Array.isArray(response.TextDetections) ? response.TextDetections : []
+  const probe = paperAnchorLib.probePage({
+    detections: detections,
+    pageWidth: Number(meta.pageWidth) || 0,
+    pageHeight: Number(meta.pageHeight) || 0,
+    angle: response.Angle !== undefined ? response.Angle : response.Angel
+  })
+  // 题号文本 → question_id：复用视觉归属同一套匹配，保证锚点结果可直接进 planAutoAssignments
+  const commitItems = []
+  const unmatched = []
+  probe.items.forEach(function (item) {
+    const qid = paperAutoAssignLib.matchQuestionLabel(item.label, questions)
+    if (qid) commitItems.push({ label: qid, crop: item.crop, question_no: item.label })
+    else unmatched.push(item.label)
+  })
+  const visionItems = (Array.isArray(meta.visionItems) ? meta.visionItems : []).map(function (item) {
+    const qid = paperAutoAssignLib.matchQuestionLabel(item && item.label, questions)
+    return { label: qid || String((item && item.label) || ''), crop: item && item.crop ? item.crop : null }
+  })
+  const diff = paperAnchorLib.diffVsVision(commitItems, visionItems, { tolRatio: runtime.diffTolRatio })
+  return {
+    mode: runtime.mode,
+    algo_version: probe.algo_version,
+    engine: runtime.engine,
+    verdict: probe.verdict,
+    page_w: probe.page_w,
+    page_h: probe.page_h,
+    angle: probe.angle,
+    line_count: probe.line_count,
+    anchors: probe.anchors,
+    dropped: probe.dropped.slice(0, 20),
+    footer: probe.footer,
+    head: probe.head,
+    cuts: probe.cuts,
+    gates: probe.gates,
+    items: probe.items,
+    commit_items: commitItems,
+    unmatched_labels: unmatched,
+    diff: diff,
+    elapsed_ms: Date.now() - startedAt,
+    at: new Date().toISOString()
+  }
+}
+
 /** 思考开关参数复用共享视觉传输底座的规则（已知服务商才附带） */
 function orientationThinkingPatch(runtime) {
   return sharedModelVision.buildThinkingDisabledPatch(runtime && runtime.endpoint, runtime && runtime.model)
@@ -1878,6 +2023,8 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
     }
   }
 
+  const tencentAnchor = pending.length ? await readTencentAnchorRuntime() : null
+
   const visionResults = {}
   if (pending.length && runtime) {
     await mapWithConcurrency(pending, 2, async function (page) {
@@ -1964,6 +2111,35 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
             }
           }
         }
+        // 第五步（可选，默认关闭）：腾讯云 OCR 题号锚点探针。
+        // shadow：只写审计（ocr_anchor）与偏差，不改切分；commit：PASS 时由锚点切分替换视觉 crop。
+        let anchorAudit = null
+        if (tencentAnchor && tencentAnchor.mode !== 'off' && stableSample(pageId, tencentAnchor.sampleRate)) {
+          try {
+            anchorAudit = await runTencentAnchorProbe(
+              tencentAnchor,
+              assignImage,
+              {
+                pageId: pageId,
+                pageWidth: processed ? Number(processed.width) || 0 : Number(base.width) || 0,
+                pageHeight: processed ? Number(processed.height) || 0 : Number(base.height) || 0,
+                visionItems: assign && Array.isArray(assign.items) ? assign.items : []
+              },
+              publishedQuestions
+            )
+          } catch (error) {
+            anchorAudit = {
+              mode: tencentAnchor.mode,
+              algo_version: paperAnchorLib.ANCHOR_ALGO_VERSION,
+              engine: tencentAnchor.engine,
+              verdict: 'ERROR',
+              error: (error && error.code) || 'OCR_TENCENT_FAILED',
+              error_message: (error && error.message) || '',
+              elapsed_ms: 0,
+              at: new Date().toISOString()
+            }
+          }
+        }
         visionResults[pageId] = {
           result: {
             rotate: rotate,
@@ -1971,7 +2147,8 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
             orientationConfidence: orientationConfidence,
             processed: processed,
             assign: assign,
-            verifyApplied: verifyApplied
+            verifyApplied: verifyApplied,
+            anchor: anchorAudit
           },
           error: ''
         }
@@ -2039,6 +2216,21 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       // 这里保留原始 crop 供相邻块合并，外扩留边在落库切片时统一做（applyPaperSplit），避免先扩边导致相邻块误合并
       transformedItems.push({ label: label, crop: rawItem.crop || null })
     }
+    // 锚点审计（影子/提交共用）：commit 且 PASS 时用锚点切分替换视觉 crop；否则只记录不改切分
+    const anchorAudit = result.anchor && typeof result.anchor === 'object' ? result.anchor : null
+    if (
+      anchorAudit &&
+      anchorAudit.mode === 'commit' &&
+      anchorAudit.verdict === 'PASS' &&
+      Array.isArray(anchorAudit.commit_items) &&
+      anchorAudit.commit_items.length
+    ) {
+      transformedItems.length = 0
+      anchorAudit.commit_items.forEach(function (item) {
+        transformedItems.push({ label: item.label, crop: item.crop })
+      })
+      anchorAudit.commit_applied = true
+    }
     if (!transformedItems.length) {
       return {
         ok: false,
@@ -2087,7 +2279,9 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       orientation_uncertain: false,
       orientation_note: baseNote + (trimmed ? '；已自动去除边缘留白' : ''),
       orientation_checked_at: at,
-      auto_rotate_at: rotate !== 0 ? at : (base.auto_rotate_at || null)
+      auto_rotate_at: rotate !== 0 ? at : (base.auto_rotate_at || null),
+      ocr_anchor: anchorAudit || base.ocr_anchor || null,
+      ocr_anchor_at: anchorAudit ? at : (base.ocr_anchor_at || null)
     })
     preparedById[pageId] = {
       page: page,

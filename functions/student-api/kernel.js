@@ -33,6 +33,9 @@ const paperSubmissionLib = studentModelModule.paperSubmission
 const paperOrientationLib = studentModelModule.paperOrientation
 const paperAutoAssignLib = studentModelModule.paperAutoAssign
 const paperQualityLib = studentModelModule.paperQuality
+const paperAnchorLib = studentModelModule.paperAnchor
+const ocrModule = require('./modules/ocr')
+const tencentOcrLib = ocrModule.tencentOcr
 const sharedModelVision = studentModelModule.vision
 const sharedPageView = studentModelModule.pageView
 const imagingPrompts = require('./modules/imaging/prompts.js')
@@ -537,6 +540,7 @@ module.exports = {
   logInternalError,
   mergeForStudent,
   ok,
+  paperAnchorLib,
   paperAsyncUtil,
   paperAutoAssignLib,
   paperEnvelope,
@@ -560,5 +564,6 @@ module.exports = {
   studentOwnerKey,
   studentVisibility,
   submissionModule,
-  tableOf
+  tableOf,
+  tencentOcrLib
 }
