@@ -39,12 +39,18 @@ function ReportAnswerImage({ page, index }) {
     )
   }
   return (
-    <CroppedAnswerImage
-      page={Object.assign({}, page, { image_data: src })}
-      alt={`作答第 ${page.page_no || index + 1} 页`}
-      style={{ maxHeight: 220 }}
-      imgStyle={{ maxHeight: 220, objectFit: 'contain', border: '1px solid #f0f0f0' }}
-    />
+    <div>
+      <div style={{ maxHeight: 220, overflow: 'auto' }}>
+        <CroppedAnswerImage
+          page={Object.assign({}, page, { image_data: src })}
+          alt={`作答第 ${page.page_no || index + 1} 页`}
+          style={{ border: '1px solid #f0f0f0' }}
+        />
+      </div>
+      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+        第 {page.page_no || index + 1} 页
+      </Typography.Text>
+    </div>
   )
 }
 

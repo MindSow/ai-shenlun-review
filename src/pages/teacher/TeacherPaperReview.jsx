@@ -11,9 +11,12 @@
  * 汇总分只读取后端已落库的 final_score。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Popconfirm, Space, Tag, Typography, message } from 'antd'
 import {
+  ArrowDownOutlined,
   ArrowLeftOutlined,
+  ArrowUpOutlined,
+  DeleteOutlined,
   FileDoneOutlined,
   ReloadOutlined,
   ScanOutlined
@@ -25,12 +28,13 @@ import InfoTip from '../../components/InfoTip.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
 import CroppedAnswerImage from '../../components/CroppedAnswerImage.jsx'
-import { getPaperSubmissionForTeacher, aiGrade, setSubmissionAnswer } from '../../lib/api.js'
+import SliceImagePreview from '../../components/SliceImagePreview.jsx'
+import { getPaperSubmissionForTeacher, aiGrade, deletePaperSubmission, reorderPaperSlices, resplitPaperSubmission, retryPaperProcessingIssue, setSubmissionAnswer } from '../../lib/api.js'
 import { recognizeAnswerImages } from '../../features/imaging/answerOcr.js'
 import { cropAnswerImageRegion } from '../../features/imaging/answerImage.js'
 import { loadPageImage, pageIdOf, usePageImages } from '../../features/imaging/pageImages.js'
 import { QUESTION_TYPE_LABEL, SUBMISSION_STATE, SUBMISSION_STATE_LABEL } from '../../lib/constants.js'
-import { pageCropOf, summarizePaperView } from '../../features/submission/paperSubmissionView.js'
+import { compareAnswerPages, pageCropOf, summarizePaperView } from '../../features/submission/paperSubmissionView.js'
 
 function questionIdOf(entry) {
   const q = entry && entry.question ? entry.question : {}
@@ -42,7 +46,7 @@ function pagesOf(entry) {
   return pages
     .filter((page) => page && (page.image_data || page.has_image !== false))
     .slice()
-    .sort((a, b) => (Number(a.page_no) || 0) - (Number(b.page_no) || 0))
+    .sort(compareAnswerPages)
 }
 
 function textFromPages(entry) {
@@ -65,15 +69,47 @@ function formatTime(value) {
 
 export default function TeacherPaperReview({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
+  const isAdmin = Boolean(me && me.role === 'admin')
   const submissionId = route && route.params && route.params.id ? String(route.params.id) : ''
   const [state, setState] = useState({ loading: false, error: null, data: null })
   const [answers, setAnswers] = useState({})
   const [ocrStates, setOcrStates] = useState({})
   const [runStates, setRunStates] = useState({})
   const [saveStates, setSaveStates] = useState({})
+  const [retryBusy, setRetryBusy] = useState(false)
+  const [resplitBusy, setResplitBusy] = useState(false)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [retryNotice, setRetryNotice] = useState(null)
+  const [orderBusyId, setOrderBusyId] = useState('')
+  const [previewSlice, setPreviewSlice] = useState(null)
+  const answerOwnerRef = useRef({})
   const ocrBusyRef = useRef({})
   const runBusyRef = useRef({})
   const saveBusyRef = useRef({})
+  const resplitWatchRef = useRef(false)
+
+  const notifyResplitState = useCallback((data) => {
+    // resplitWatchRef: '' 未等待；'resplit' 重新切分（含清理切片后重切）；'retry' 重试后台处理
+    if (!resplitWatchRef.current) return
+    const parentData = data && data.parent ? data.parent : null
+    if (!parentData) return
+    const processingInfo = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+    if (parentData.split_done === true) {
+      resplitWatchRef.current = false
+      const count = Array.isArray(data.questions) ? data.questions.length : 0
+      const text = `${resplitWatchRef.current === 'retry' ? '后台处理完成' : '重新切分完成'}：已生成 ${count} 题切片`
+      message.success(text)
+      setRetryNotice({ tone: 'success', text })
+      return
+    }
+    if (String(processingInfo.status || '') === 'failed') {
+      const prefix = resplitWatchRef.current === 'retry' ? '后台处理失败' : '重新切分失败'
+      resplitWatchRef.current = false
+      const text = `${prefix}：${String(processingInfo.error || '后台处理失败')}`
+      message.error(text)
+      setRetryNotice({ tone: 'error', text })
+    }
+  }, [])
 
   const load = useCallback(async () => {
     if (!signedIn || !submissionId) return
@@ -81,22 +117,29 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     try {
       const data = await getPaperSubmissionForTeacher(submissionId)
       setState({ loading: false, error: null, data: data || null })
+      notifyResplitState(data)
       const entries = data && Array.isArray(data.questions) ? data.questions : []
       setAnswers((prev) => {
         const next = {}
         entries.forEach((entry) => {
           const qid = questionIdOf(entry)
           if (!qid) return
-          const stored = entry.child && typeof entry.child.answer_text === 'string' ? entry.child.answer_text : ''
+          const child = entry && entry.child ? entry.child : null
+          const childId = child ? String(child.id || child._id || '') : ''
+          const stored = child && typeof child.answer_text === 'string' ? child.answer_text : ''
           const prevText = typeof prev[qid] === 'string' ? prev[qid] : ''
-          next[qid] = prevText || stored || textFromPages(entry)
+          // 重新切分会生成新的子提交：子提交已换时不再沿用旧提交的作答文本（避免重切后仍显示旧切分的 OCR 文本）
+          const sameChild = Boolean(childId) && answerOwnerRef.current[qid] === childId
+          next[qid] = (sameChild ? prevText : '') || stored || textFromPages(entry)
+          if (childId) answerOwnerRef.current[qid] = childId
+          else delete answerOwnerRef.current[qid]
         })
         return next
       })
     } catch (error) {
       setState((prev) => ({ loading: false, error, data: prev.data }))
     }
-  }, [signedIn, submissionId])
+  }, [signedIn, submissionId, notifyResplitState])
 
   useEffect(() => {
     if (!signedIn) return
@@ -127,6 +170,127 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
   const paperId = parent ? String(parent.id || parent._id || '') : ''
   const reportHref = paperId ? `#/report/${paperId}` : ''
 
+  const processing = parent && parent.auto_processing && typeof parent.auto_processing === 'object' ? parent.auto_processing : {}
+  const processingFailed = String(processing.status || '') === 'failed'
+  // 整卷尚未切分完成：自动轮询刷新（getPaperSubmissionForTeacher 会由服务端代为推进后台处理一段），
+  // 切片生成后自动显示；失败后停止轮询，等管理员/老师点「重试后台处理」
+  const paperPending = Boolean(
+    parent &&
+      String(parent.state || '') === 'queued_initial' &&
+      parent.split_done !== true &&
+      !processingFailed
+  )
+  useEffect(() => {
+    if (!signedIn || !submissionId || !paperPending) return undefined
+    let alive = true
+    let timer = null
+    const schedule = () => {
+      timer = setTimeout(() => {
+        if (!alive) return
+        getPaperSubmissionForTeacher(submissionId)
+          .then((data) => {
+            if (!alive) return
+            setState({ loading: false, error: null, data: data || null })
+            notifyResplitState(data)
+            schedule()
+          })
+          .catch(() => {
+            if (alive) schedule()
+          })
+      }, 4000)
+    }
+    schedule()
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [signedIn, submissionId, paperPending, notifyResplitState])
+  async function handleRetryProcessing() {
+    if (!submissionId || retryBusy) return
+    setRetryBusy(true)
+    setRetryNotice(null)
+    resplitWatchRef.current = 'retry'
+    try {
+      await retryPaperProcessingIssue(submissionId)
+      message.info('已重新启动后台处理，完成后会自动提示切片结果…')
+      setRetryNotice({ tone: 'success', text: '已重新启动后台处理，页面每几秒自动刷新；处理完成后会自动提示' })
+    } catch (error) {
+      resplitWatchRef.current = false
+      setRetryNotice({
+        tone: 'error',
+        text: (error && error.message) || '重试后台处理失败，请稍后再试'
+      })
+    } finally {
+      setRetryBusy(false)
+      await load()
+    }
+  }
+
+  async function handleResplit() {
+    if (!submissionId || resplitBusy) return
+    setResplitBusy(true)
+    setRetryNotice(null)
+    resplitWatchRef.current = 'resplit'
+    try {
+      await resplitPaperSubmission(submissionId)
+      // 重新切分会作废旧切片并新建子提交：清空旧 OCR 文本归属与逐页提示，避免残留旧切分的识别结果
+      answerOwnerRef.current = {}
+      setOcrStates({})
+      setAnswers({})
+      message.info('已开始重新切分，完成后会自动提示新切片结果…')
+      setRetryNotice({ tone: 'info', text: '已开始重新切分（重新判方向/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' })
+    } catch (error) {
+      resplitWatchRef.current = false
+      setRetryNotice({
+        tone: 'error',
+        text: (error && error.message) || '重新切分失败，请稍后再试'
+      })
+    } finally {
+      setResplitBusy(false)
+      await load()
+    }
+  }
+
+  async function handleMoveSlice(childSubmissionId, pages, pageIndex, delta) {
+    if (!childSubmissionId || orderBusyId) return
+    const target = pageIndex + delta
+    if (target < 0 || target >= pages.length) return
+    const ids = pages.map((item) => String((item && (item._id || item.id || item.page_id)) || ''))
+    if (ids.some((id) => !id)) return
+    const moved = ids[pageIndex]
+    ids[pageIndex] = ids[target]
+    ids[target] = moved
+    setOrderBusyId(childSubmissionId)
+    setRetryNotice(null)
+    try {
+      await reorderPaperSlices(childSubmissionId, ids)
+      await load()
+    } catch (error) {
+      setRetryNotice({ tone: 'error', text: (error && error.message) || '调整切片顺序失败，请重试' })
+    } finally {
+      setOrderBusyId('')
+    }
+  }
+
+  async function handleDeleteSubmission() {
+    if (!submissionId || deleteBusy) return
+    setDeleteBusy(true)
+    setRetryNotice(null)
+    // 清理切片后会自动按新规则重新切分：同样监听切分完成/失败并给出明确提示
+    resplitWatchRef.current = 'resplit'
+    try {
+      await deletePaperSubmission(submissionId)
+      message.info('已清理切片并开始重新切分，完成后会自动提示新切片结果…')
+      setRetryNotice({ tone: 'success', text: '已清理切片与 OCR 识别文字，保留原始提交图片，正在按新规则重新切分…（切分完成后会自动提示）' })
+      await load()
+    } catch (error) {
+      resplitWatchRef.current = false
+      setRetryNotice({ tone: 'error', text: (error && error.message) || '清理切片失败，请重试' })
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
   async function handleOcr(entry) {
     const qid = questionIdOf(entry)
     const pages = pagesOf(entry)
@@ -134,7 +298,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     ocrBusyRef.current[qid] = true
     setOcrStates((prev) => ({
       ...prev,
-      [qid]: { busy: true, progress: '正在按本题区域裁切图片并加载云端 OCR 引擎…', error: null, warnings: [] }
+      [qid]: { busy: true, progress: '正在按本题区域裁切图片并加载云端 OCR 引擎…', summary: '', error: null, warnings: [] }
     }))
     try {
       // 一图多题时只把「本题裁切区域」送去 OCR，避免把其它题目/边缘水印一起读进来
@@ -168,6 +332,8 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       const result = await recognizeAnswerImages(
         ocrInputs,
         {
+          // 单页 OCR 失败不丢弃其它页：成功页照常写入文本，失败页在 warnings 里明确提示
+          allowPartial: true,
           onProgress: (info) => {
             if (!info || !info.page || !info.total) return
             setOcrStates((prev) => {
@@ -180,7 +346,9 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
                   progress:
                     info.status === 'done'
                       ? `第 ${info.page} / ${info.total} 页识别完成`
-                      : `正在识别第 ${info.page} / ${info.total} 页作答图片（云端 OCR）…`
+                      : info.status === 'failed'
+                        ? `第 ${info.page} / ${info.total} 页识别失败`
+                        : `正在识别第 ${info.page} / ${info.total} 页作答图片（云端 OCR）…`
                 }
               }
             })
@@ -188,12 +356,27 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
         }
       )
       const text = String((result && result.text) || '')
+      const pageTexts = Array.isArray(result && result.page_texts) ? result.page_texts : []
+      const pageChars = Array.isArray(result && result.page_chars) ? result.page_chars : []
+      const pageErrors = Array.isArray(result && result.page_errors) ? result.page_errors : []
+      const pageLabels = pages.map((item, index) => `本题第 ${index + 1} 页`).join(' / ')
+      const summary =
+        `已识别 ${pageTexts.filter((s) => String(s || '').trim()).length} / ${ocrInputs.length} 张切片（${pageLabels}）：` +
+        pageChars
+          .map((chars, index) => `第 ${index + 1} 页 ${Number(chars) || 0} 字`)
+          .join('，')
+      if (pageErrors.length && !text) {
+        throw Object.assign(new Error(pageErrors.map((item) => item.message).join('；') || '全部切片识别失败'), {
+          code: 'OCR_FAILED'
+        })
+      }
       setAnswers((prev) => ({ ...prev, [qid]: text }))
       setOcrStates((prev) => ({
         ...prev,
         [qid]: {
           busy: false,
           progress: '',
+          summary: summary,
           error: null,
           warnings: Array.isArray(result && result.warnings) ? result.warnings.map((item) => String(item)) : []
         }
@@ -201,7 +384,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     } catch (error) {
       setOcrStates((prev) => ({
         ...prev,
-        [qid]: { busy: false, progress: '', error, warnings: [] }
+        [qid]: { busy: false, progress: '', summary: '', error, warnings: [] }
       }))
     } finally {
       ocrBusyRef.current[qid] = false
@@ -268,6 +451,13 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
   }
 
   const entries = data && Array.isArray(data.questions) ? data.questions : []
+  const legacyNoOriginalPages = []
+  entries.forEach((entry) => {
+    const pages = entry && Array.isArray(entry.pages) ? entry.pages : []
+    pages.forEach((page) => {
+      if (page && page.source_has_original_image === false) legacyNoOriginalPages.push(page)
+    })
+  })
 
   return (
     <>
@@ -284,6 +474,53 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
 
       {data ? (
         <>
+          <SliceImagePreview
+            open={Boolean(previewSlice)}
+            onClose={() => setPreviewSlice(null)}
+            page={previewSlice && previewSlice.page ? previewSlice.page : null}
+            title={previewSlice ? previewSlice.title : ''}
+          />
+          {processingFailed ? (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="该整卷的后台处理失败（仅提醒老师/管理员，学员端仅显示提交成功）"
+              description={
+                <div>
+                  <Typography.Paragraph type="danger" style={{ marginBottom: 6 }}>
+                    原因：{String(processing.error || '后台处理失败')}
+                    {processing.attempts ? '（已尝试 ' + processing.attempts + ' 次）' : ''}
+                  </Typography.Paragraph>
+                  <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+                    可点击「重试后台处理」让服务端重新识别、转正与切图；若反复失败请检查「应用设置」中的视觉模型配置与配额。
+                  </Typography.Text>
+                  <Button size="small" type="primary" loading={retryBusy} onClick={handleRetryProcessing}>
+                    重试后台处理
+                  </Button>
+                </div>
+              }
+            />
+          ) : null}
+          {legacyNoOriginalPages.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="本整卷包含旧版上传的页面（未保存原始上传图）"
+              description="旧版上传时系统曾自动裁边/去水印，可能已把作答框右侧或底部边缘裁掉；因为没有保存原始上传图，重新切分也只能基于已处理的图片，无法恢复缺失边缘。如仍显示不全，请让学员重新上传整卷提交一份新记录。"
+            />
+          ) : null}
+          {retryNotice ? (
+            <Alert
+              type={retryNotice.tone === 'success' ? 'success' : 'error'}
+              showIcon
+              style={{ marginBottom: 12 }}
+              message={retryNotice.text}
+              closable
+              onClose={() => setRetryNotice(null)}
+            />
+          ) : null}
           <Card
             className="teacher-paper-review__summary"
             style={{ marginBottom: 16 }}
@@ -292,7 +529,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
                 <FileDoneOutlined style={{ color: '#1677ff' }} />
                 <span>整卷批阅 · {data.paper && data.paper.title ? data.paper.title : '整份提交'}</span>
                 <InfoTip title="整卷批阅说明">
-                  {'老师按整份试卷批阅：学员只上传整卷图片并提交，系统在提交时自动逐页判断方向并转正（视觉模型优先，按横竖尺寸兜底）、自动识别每页包含哪些题目（一图多题按题裁切区域、多图一题按上传顺序拼接），再按题切分并加载到各题下方；未配置视觉模型时按页序兜底并在批阅页提示核对。\n① 逐题点击「OCR 转写本题作答图片」生成转录文字（可修改后保存；OCR 提示词已要求忽略图片水印/时间戳/边框文字，如仍有残留请对照原图修改）；\n② 逐题点击「运行 AI 初批」，再到审核工作台完成本题老师终审；\n③ 全部题目终审后，即可生成并查看整卷报告（能力诊断报告 + 批改分析报告）。'}
+                  {'老师按整份试卷批阅：学员只上传整卷图片并提交，系统在提交时自动逐页判断方向并转正（统一由视觉模型判断，不做尺寸猜测）、自动识别每页包含哪些题目（一图多题按题裁切区域、多图一题按上传顺序拼接），再按题切分并加载到各题下方；未配置视觉模型或模型识别失败时学员端会明确报错并阻止提交，不会按尺寸猜测或按页序强行分配。\n① 逐题点击「OCR 转写本题作答图片」生成转录文字（可修改后保存；OCR 提示词已要求忽略图片水印/时间戳/边框文字，如仍有残留请对照原图修改）；\n② 逐题点击「运行 AI 初批」，再到审核工作台完成本题老师终审；\n③ 全部题目终审后，即可生成并查看整卷报告（能力诊断报告 + 批改分析报告）。'}
                 </InfoTip>
               </Space>
             }
@@ -301,6 +538,33 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
                 <Button icon={<ArrowLeftOutlined />} onClick={() => onNavigate('#/teacher/queue')}>
                   返回队列
                 </Button>
+                {isAdmin ? (
+                  <Popconfirm
+                    title="清理切片与 OCR 文字？"
+                    description="只删除当前按题切片、切片上的 OCR 转写文字与审核记录，保留学员原始提交图片；随后自动按新规则重新判方向并切分。"
+                    okText="清理并重新切分"
+                    okButtonProps={{ danger: true }}
+                    cancelText="取消"
+                    onConfirm={handleDeleteSubmission}
+                  >
+                    <Button danger loading={deleteBusy} icon={<DeleteOutlined />}>
+                      删除切片与OCR文字
+                    </Button>
+                  </Popconfirm>
+                ) : null}
+                {parent && parent.split_done === true && progress.initialDone === 0 && progress.reviewed === 0 ? (
+                  <Popconfirm
+                    title="重新切分整卷？"
+                    description="会作废当前全部切片，重新判断方向并识别题目与裁切；已 OCR/初批/终审的整卷不允许重新切分"
+                    okText="重新切分"
+                    cancelText="取消"
+                    onConfirm={handleResplit}
+                  >
+                    <Button loading={resplitBusy} icon={<ReloadOutlined />}>
+                      重新切分
+                    </Button>
+                  </Popconfirm>
+                ) : null}
                 <Button icon={<ReloadOutlined />} loading={state.loading} onClick={load}>
                   刷新
                 </Button>
@@ -446,25 +710,75 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
                           const pageSrc = page.image_data || pageImages[pageKey] || ''
                           return (
                           <div className="teacher-paper-review__page" key={pageKey || pageIndex}>
-                            <div style={{ maxHeight: 280, overflow: 'auto', border: '1px solid #f0f0f0', borderRadius: 6, background: '#fff' }}>
+                            <div
+                              role="button"
+                              tabIndex={0}
+                              title="点击预览切片图"
+                              onClick={() =>
+                                pageSrc &&
+                                setPreviewSlice({
+                                  page: Object.assign({}, page, { image_data: pageSrc }),
+                                  title: `${qNo} · 本题第 ${pageIndex + 1} 页切片`
+                                })
+                              }
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter' || event.key === ' ') {
+                                  event.preventDefault()
+                                  if (pageSrc) {
+                                    setPreviewSlice({
+                                      page: Object.assign({}, page, { image_data: pageSrc }),
+                                      title: `${qNo} · 本题第 ${pageIndex + 1} 页切片`
+                                    })
+                                  }
+                                }
+                              }}
+                              style={{ cursor: pageSrc ? 'zoom-in' : 'default', maxHeight: 280, overflow: 'auto', border: '1px solid #f0f0f0', borderRadius: 6, background: '#fff' }}
+                            >
                               {pageSrc ? (
                                 <CroppedAnswerImage
                                   page={Object.assign({}, page, { image_data: pageSrc })}
-                                  alt={`${qNo} 第 ${page.page_no || pageIndex + 1} 页作答图片`}
-                                  style={{ maxHeight: 280 }}
+                                  alt={`${qNo} 本题第 ${pageIndex + 1} 页作答图片`}
                                 />
                               ) : (
                                 <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', padding: '24px 8px', textAlign: 'center' }}>
-                                  第 {page.page_no || pageIndex + 1} 页图片加载中…
+                                  本题第 {pageIndex + 1} 页图片加载中…
                                 </Typography.Text>
                               )}
                             </div>
                             <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-                              本题第 {page.page_no || pageIndex + 1} 页
+                              本题第 {pageIndex + 1} 页
                               {page.source_page_no ? ` · 整卷第 ${page.source_page_no} 页` : ''}
                               {pageCropOf(page) ? ' · 已按本题裁切' : ''}
-                              {page.ocr_text ? ` · 已存识别 ${String(page.ocr_text).length} 字` : ' · 待 OCR 转写'}
+                              {page.source_has_original_image === false ? ' · 原图缺失（旧版上传，此前裁掉的边缘无法恢复）' : ''}
+                              {String(page.ocr_text || '').trim()
+                                ? ` · 已存识别 ${String(page.ocr_text).length} 字`
+                                : String(answers[qid] || '').trim()
+                                  ? ' · 本题已转写'
+                                  : ' · 待 OCR 转写'}
+                              {pageSrc ? ' · 点击预览切片' : ''}
                             </Typography.Text>
+                            {pages.length > 1 ? (
+                              <Space size={4} style={{ marginTop: 4 }}>
+                                <Button
+                                  size="small"
+                                  icon={<ArrowUpOutlined />}
+                                  disabled={pageIndex === 0 || Boolean(orderBusyId)}
+                                  loading={orderBusyId === childId}
+                                  onClick={() => handleMoveSlice(childId, pages, pageIndex, -1)}
+                                >
+                                  上移
+                                </Button>
+                                <Button
+                                  size="small"
+                                  icon={<ArrowDownOutlined />}
+                                  disabled={pageIndex === pages.length - 1 || Boolean(orderBusyId)}
+                                  loading={orderBusyId === childId}
+                                  onClick={() => handleMoveSlice(childId, pages, pageIndex, 1)}
+                                >
+                                  下移
+                                </Button>
+                              </Space>
+                            ) : null}
                           </div>
                           )
                         })}
@@ -496,6 +810,11 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
                     {ocrState.progress ? (
                       <Typography.Paragraph type="secondary" style={{ marginBottom: 6 }}>
                         {ocrState.progress}
+                      </Typography.Paragraph>
+                    ) : null}
+                    {ocrState.summary ? (
+                      <Typography.Paragraph type="secondary" style={{ marginBottom: 6 }}>
+                        {ocrState.summary}
                       </Typography.Paragraph>
                     ) : null}
                     {ocrState.error ? (

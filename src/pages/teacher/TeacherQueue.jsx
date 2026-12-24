@@ -8,14 +8,14 @@
  * 表头常驻 KPI「3 分钟/份」，提醒审核节奏。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Button, Card, Space, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { AuditOutlined, ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
-import { listSubmissions } from '../../lib/api.js'
+import { getPaperProcessingIssues, listSubmissions, retryPaperProcessingIssue } from '../../lib/api.js'
 import {
   REVIEW_KPI_SECONDS,
   SUBMISSION_STATE,
@@ -82,9 +82,20 @@ function estimateOf(item) {
 export default function TeacherQueue({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
   const [state, setState] = useState({ loading: false, error: null, items: [] })
+  const [failures, setFailures] = useState({ loading: false, items: [], error: null, busyId: '' })
+
+  const loadFailures = useCallback(async () => {
+    try {
+      const data = await getPaperProcessingIssues()
+      setFailures({ loading: false, items: data && Array.isArray(data.failures) ? data.failures : [], error: null, busyId: '' })
+    } catch (error) {
+      setFailures((prev) => Object.assign({}, prev, { loading: false, error: error }))
+    }
+  }, [])
 
   const load = useCallback(async () => {
     setState({ loading: true, error: null, items: [] })
+    loadFailures()
     try {
       const data = await listSubmissions({ scope: 'review_queue' })
       setState({
@@ -95,7 +106,18 @@ export default function TeacherQueue({ route, me, onNavigate }) {
     } catch (error) {
       setState({ loading: false, error, items: [] })
     }
-  }, [])
+  }, [loadFailures])
+
+  async function handleRetryFailure(submissionId) {
+    if (!submissionId || failures.busyId) return
+    setFailures((prev) => Object.assign({}, prev, { busyId: submissionId }))
+    try {
+      await retryPaperProcessingIssue(submissionId)
+    } catch (error) {
+      /* 由列表刷新后的 error 字段提示 */
+    }
+    await loadFailures()
+  }
 
   useEffect(() => {
     if (!signedIn) return
@@ -287,6 +309,68 @@ export default function TeacherQueue({ route, me, onNavigate }) {
           </Button>
         </Space>
       </Card>
+
+      {failures.error ? (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="整卷后台处理失败列表加载失败"
+          description={(failures.error && failures.error.message) || '请稍后刷新重试'}
+        />
+      ) : null}
+      {failures.items.length > 0 ? (
+        <Card
+          style={{ marginBottom: 16 }}
+          title={`整卷后台处理失败提醒（${failures.items.length} 条）`}
+          extra={
+            <Button size="small" icon={<ReloadOutlined />} loading={failures.loading} onClick={loadFailures}>
+              刷新提醒
+            </Button>
+          }
+        >
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            {failures.items.map((item) => (
+              <div
+                key={item.submission_id}
+                style={{ border: '1px solid #ffccc7', background: '#fff2f0', borderRadius: 8, padding: '10px 12px' }}
+              >
+                <Space size={6} wrap style={{ marginBottom: 4 }}>
+                  <Tag color="red">后台处理失败</Tag>
+                  <Typography.Text strong>{item.paper_title || '整卷提交'}</Typography.Text>
+                  <Typography.Text>
+                    {item.student_name || '学员'}
+                    {item.student_no ? '（' + item.student_no + '）' : ''}
+                  </Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    已处理 {item.done_pages || 0} / {item.page_count || 0} 页 · 尝试 {item.attempts || 0} 次
+                  </Typography.Text>
+                </Space>
+                <Typography.Paragraph type="danger" style={{ marginBottom: 6 }}>
+                  原因：{item.error || '后台处理失败'}
+                </Typography.Paragraph>
+                <Space size={8} wrap>
+                  <Typography.Text type="secondary" className="mono" style={{ fontSize: 12 }}>
+                    提交 ID：{item.submission_id}
+                  </Typography.Text>
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={failures.busyId === item.submission_id}
+                    disabled={Boolean(failures.busyId)}
+                    onClick={() => handleRetryFailure(item.submission_id)}
+                  >
+                    重试后台处理
+                  </Button>
+                </Space>
+              </div>
+            ))}
+          </Space>
+          <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>
+            后台处理失败只提醒老师和管理员，学员端只显示提交成功；重试会重置失败次数并由服务端重新识别与切图。
+          </Typography.Paragraph>
+        </Card>
+      ) : null}
 
       {state.error ? (
         <ErrorBanner error={state.error} title="待审核队列加载失败" onRetry={load} />

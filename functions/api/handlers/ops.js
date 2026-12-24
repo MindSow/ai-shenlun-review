@@ -280,8 +280,8 @@ async function handleOpsStatus() {
 
 async function countAdmins() {
   // 在数据库侧按角色过滤，避免「只取前 200 行」把管理员截在样本之外
-  const rows = await query('users', function (q) {
-    return q.eq('data->>role', ROLES.ADMIN).limit(MAX_LIMIT)
+  const rows = await queryAll('users', function (q) {
+    return q.eq('data->>role', ROLES.ADMIN)
   })
   return rows.filter(function (row) {
     const data = isPlainObject(row.data) ? row.data : {}

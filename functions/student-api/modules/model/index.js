@@ -11,6 +11,7 @@ const pageView = require('../../lib/shared/backend/submission/pageView.js')
 const paperSubmission = require('../../lib/shared/backend/submission/paperSubmission.js')
 const paperOrientation = require('../../lib/shared/backend/imaging/paperOrientation.js')
 const paperAutoAssign = require('../../lib/shared/backend/imaging/paperAutoAssign.js')
+const paperQuality = require('../../lib/shared/backend/imaging/paperQuality.js')
 
 module.exports = {
   vision: modelVision,
@@ -18,5 +19,6 @@ module.exports = {
   pageView: pageView,
   paperSubmission: paperSubmission,
   paperOrientation: paperOrientation,
-  paperAutoAssign: paperAutoAssign
+  paperAutoAssign: paperAutoAssign,
+  paperQuality: paperQuality
 }

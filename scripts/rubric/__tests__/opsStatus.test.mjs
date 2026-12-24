@@ -55,7 +55,7 @@ test('前端接入：api.opsStatus + 运行状态页路由 + 管理员菜单入�
   assert.match(CLIENT_API, /export const opsStatus = \(\) => callRaw\('ops\.status'/)
   assert.match(CLIENT_API, /timeoutMs: 40000/)
 
-  assert.match(APP, /import AdminOps from '\.\/pages\/admin\/AdminOps\.jsx'/)
+  assert.match(APP, /const AdminOps = lazyPage\(\(\) => import\('\.\/pages\/admin\/AdminOps\.jsx'\)\)/, '运行状态页按路由懒加载')
   assert.match(
     APP,
     /pattern: '#\/admin\/ops', name: 'admin\.ops', component: AdminOps, roles: \[ROLES\.ADMIN\], nav: true/

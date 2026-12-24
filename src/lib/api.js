@@ -477,7 +477,7 @@ export const addPaperSubmissionPage = (paperSubmissionId, page = {}) =>
     },
     { timeoutMs: 40000 }
   )
-/** 学员修改整卷原图（旋转矫正 / 裁剪去水印）；图片变化后旧切分会重置，需重新保存切分 */
+/** 学员修改整卷原图（旋转矫正 / 裁剪）；图片变化后旧切分会重置，需重新保存切分 */
 export const updatePaperSubmissionPage = (pageId, page = {}) =>
   callRaw(
     'paper.submission.page.update',
@@ -504,8 +504,8 @@ export const splitPaperSubmission = (paperSubmissionId, splits = []) =>
     { timeoutMs: 58000 }
   )
 /**
- * 学员整卷逐页自动预处理（每次一页）：判断方向/转正 + 视觉模型识别该页所属题目与裁切区域。
- * 拆成逐页调用避免一次请求内连续等待多次模型响应超过网关/函数超时（HTTP 524）。
+ * 学员整卷逐页后台预处理（每次一页）：先由视觉模型判断方向并转正/去边，再识别该页所属题目与裁切区域。
+ * 提交成功后由后台逐页调用；拆成逐页请求避免连续等待多次模型响应超过网关/函数超时（HTTP 524）。
  */
 export const autoProcessPaperPage = (paperSubmissionId, pageId) =>
   callRaw(
@@ -514,9 +514,9 @@ export const autoProcessPaperPage = (paperSubmissionId, pageId) =>
       paper_submission_id: paperSubmissionId || '',
       page_id: pageId || ''
     },
-    { timeoutMs: 25000 }
+    { timeoutMs: 40000 }
   )
-/** 学员提交整卷：父提交与逐题切分子提交一起进入待初批（提交接口不再调用视觉模型，快速完成） */
+/** 学员提交整卷：只把图片与提交状态写入数据库并立即返回成功；方向判断/识别/切图由后台处理 */
 export const submitPaperSubmission = (paperSubmissionId, reason) =>
   callRaw(
     'paper.submission.submit',
@@ -526,9 +526,70 @@ export const submitPaperSubmission = (paperSubmissionId, reason) =>
     },
     { timeoutMs: 30000 }
   )
+/** 后台处理收尾：全部页面识别完成后按题切分并生成待初批逐题子提交（幂等，可重试） */
+export const finalizePaperSubmission = (paperSubmissionId) =>
+  callRaw(
+    'paper.submission.finalize',
+    { paper_submission_id: paperSubmissionId || '' },
+    { timeoutMs: 40000 }
+  )
+/** 后台处理失败时记录原因到提交记录（不影响已成功入库的提交） */
+export const reportPaperProcessingError = (paperSubmissionId, message) =>
+  callRaw(
+    'paper.submission.processError',
+    { paper_submission_id: paperSubmissionId || '', message: message || '' },
+    { timeoutMs: 15000 }
+  )
+/**
+ * 提交前图片质量检查（清晰度/曝光/分辨率/空白）：由服务端解码像素判断，
+ * 通过返回 { passed: true, metrics }；不符合抛出带 code/message 的错误（写明原因）。
+ */
+export const checkPaperImageQuality = (imageData) =>
+  callRaw(
+    'paper.submission.checkImage',
+    { image_data: imageData || '' },
+    { timeoutMs: 20000 }
+  )
+/** 学员删除自己的整卷提交记录（含逐题切片与原图页；已终审/报告阶段拒绝删除） */
+export const removePaperSubmission = (paperSubmissionId) =>
+  callRaw(
+    'paper.submission.remove',
+    { paper_submission_id: paperSubmissionId || '' },
+    { timeoutMs: 30000 }
+  )
 /** 老师/管理员读取整卷批阅数据包（父提交 + 各题子提交/图片/审核快照） */
+/** 管理端/老师端：整卷后台处理失败列表（仅员工；老师按班级范围过滤） */
+export const getPaperProcessingIssues = () =>
+  callRaw('paper.processing.issues', {}, { timeoutMs: 30000 })
+/** 管理端/老师端：重试某条整卷的后台处理（重置失败次数并推进一段） */
+export const retryPaperProcessingIssue = (submissionId) =>
+  callRaw('paper.processing.retry', { submission_id: submissionId || '' }, { timeoutMs: 48000 })
+/** 管理端/老师端：整卷重新切分（作废旧切片，重新判方向/转正并识别题目与裁切；仅未开始批改时允许） */
+export const resplitPaperSubmission = (submissionId) =>
+  callRaw('paper.processing.retry', { submission_id: submissionId || '', resplit: true }, { timeoutMs: 48000 })
+/** 老师/管理员：调整某道整卷切片题的切片展示顺序（page_ids 按新顺序） */
+/** 管理员：删除整卷提交（软删除整卷、逐题切片、作答图片与审核记录；学员端不再显示） */
+/** 管理员：恢复被旧版删除整卷提交误删的整卷提交（不传 id 恢复全部） */
+export const restoreDeletedPaperSubmissions = (submissionId) =>
+  callRaw(
+    'paper.submission.restore',
+    { submission_id: submissionId || '' },
+    { timeoutMs: 50000 }
+  )
+export const deletePaperSubmission = (submissionId) =>
+  callRaw(
+    'paper.submission.delete',
+    { submission_id: submissionId || '' },
+    { timeoutMs: 48000 }
+  )
+export const reorderPaperSlices = (submissionId, pageIds) =>
+  callRaw(
+    'paper.slice.reorder',
+    { submission_id: submissionId || '', page_ids: Array.isArray(pageIds) ? pageIds : [] },
+    { timeoutMs: 30000 }
+  )
 export const getPaperSubmissionForTeacher = (submissionId) =>
-  callRaw('paper.submission.get', { submission_id: submissionId || '' })
+  callRaw('paper.submission.get', { submission_id: submissionId || '' }, { timeoutMs: 48000 })
 
 export const getReview = (submissionId) => callRaw('review.get', { submission_id: submissionId })
 /** 标准化报告数据包（只读；报告模板在前端固定拼装，分数来自老师确认快照）

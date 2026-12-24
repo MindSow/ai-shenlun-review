@@ -244,7 +244,7 @@ function encodeCanvasJpeg(canvas, baseQuality) {
 /**
  * 旋转 / 裁切已有作答图片（data URL）并输出 JPEG data URL。
  * rotate 取 0 / 90 / 180 / 270（顺时针角度）；crop 为相对旋转后图片的归一化区域。
- * 用于：整卷上传图片转正、裁剪去水印/白边；老师端按题区域裁切后再 OCR。
+ * 用于：整卷上传图片转正、裁剪白边；老师端按题区域裁切后再 OCR。
  */
 export async function transformAnswerImage(dataUrl, options = {}) {
   const source = String(dataUrl || '')

@@ -41,7 +41,7 @@ const rubricHandlers = require('./handlers/rubric').createRubricHandlers({ ...ru
 const { handleRubricImport, handleRubricList, handleRubricGet, resolveRubricBind } = rubricHandlers
 Object.assign(runtimeDeps, rubricHandlers)
 const paperHandlers = require('./handlers/paper').createPaperHandlers({ ...runtimeDeps })
-const { handlePaperList, handlePaperGet, handlePaperCreate, handlePaperUpdate, handlePaperDelete, handlePaperRecycleList, handlePaperRestore, handlePaperPurge, draftRound3, draftRuleFromRaw, sanitizeDraftRubric, draftIsPending, draftIssueReport, draftRuleGroups, draftRubricIdFor, nextRubricVersionForId, draftQuestionNoDuplicated, handleQuestionDraftSave, handleQuestionFinalize, handleQuestionCreate, handleQuestionUpdate, handleQuestionList, buildQuestionStats, handleQuestionGet, handleAssignmentGet, handleAssignmentCreate, handlePaperAssignmentCreate, mergeAssignmentWithQuestion, handleAssignmentList, enrichSubmissionItems, reportQuestionSortKey, computeDiff, syncPaperParentRollup, handlePaperSubmissionGet, countSubmissionsByState, averageReviewSeconds, statsForStudent, statsForTeacher, statsForAdmin } = paperHandlers
+const { handlePaperList, handlePaperGet, handlePaperCreate, handlePaperUpdate, handlePaperDelete, handlePaperRecycleList, handlePaperRestore, handlePaperPurge, draftRound3, draftRuleFromRaw, sanitizeDraftRubric, draftIsPending, draftIssueReport, draftRuleGroups, draftRubricIdFor, nextRubricVersionForId, draftQuestionNoDuplicated, handleQuestionDraftSave, handleQuestionFinalize, handleQuestionCreate, handleQuestionUpdate, handleQuestionList, buildQuestionStats, handleQuestionGet, handleAssignmentGet, handleAssignmentCreate, handlePaperAssignmentCreate, mergeAssignmentWithQuestion, handleAssignmentList, enrichSubmissionItems, reportQuestionSortKey, computeDiff, syncPaperParentRollup, handlePaperSubmissionGet, handlePaperProcessingIssues, handlePaperProcessingRetry, handlePaperSubmissionDelete, handlePaperSubmissionRestore, handlePaperSliceReorder, countSubmissionsByState, averageReviewSeconds, statsForStudent, statsForTeacher, statsForAdmin } = paperHandlers
 Object.assign(runtimeDeps, paperHandlers)
 const adminHandlers = require('./handlers/admin').createAdminHandlers({ ...runtimeDeps })
 const { handleHealth, handleUserMe, handleTransition, handleSubmissionCreate, handleClassList, handleClassCreate, handleClassMembers, handleStats, handleClassInviteCode, handleClassAddStudent, handleStudentList, handleStudentSetStatus, handleStudentLogin, handleStudentMe, handleStudentLogout } = adminHandlers
@@ -98,6 +98,11 @@ const HANDLERS = Object.freeze({
   'submission.answer.set': handleSubmissionAnswerSet,
   'submission.revise': handleSubmissionRevise,
   'paper.submission.get': handlePaperSubmissionGet,
+  'paper.processing.issues': handlePaperProcessingIssues,
+  'paper.processing.retry': handlePaperProcessingRetry,
+  'paper.submission.delete': handlePaperSubmissionDelete,
+  'paper.submission.restore': handlePaperSubmissionRestore,
+  'paper.slice.reorder': handlePaperSliceReorder,
   'page.image': handlePageImageGet,
   'report.paper.get': handleReportPaperGet,
   'report.grade.generate': handleReportGradeGenerate,

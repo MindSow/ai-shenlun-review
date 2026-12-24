@@ -2,7 +2,6 @@
 export * from './paperPack.js'
 export * from './paperPackClean.js'
 export * from './paperDocImport.js'
-export * from './paperDocEdit.js'
 export * from './paperCompose.js'
 export * from './paperMaterial.js'
 export * from './paperCleanView.js'

@@ -2,16 +2,18 @@
 
 /**
  * 整卷提交「学员只上传提交，系统自动识别归属」的纯逻辑：
- * - 视觉模型判定每页朝向，并按旋转后的正立图片识别这一页包含哪些题目及作答区域 crop；
- * - 视觉模型不可用/失败时按页序兜底分配（保证每题都有页、每页至少归属一题）并标记 uncertain；
+ * - 视觉模型判定每页朝向，并给出当前原图坐标系下的题目作答区域 crop（服务端按旋转/去边换算到正立后坐标）；
+ * - 统一由视觉模型识别：模型未给出结果的页记为 missing（不按页序猜测、不补位），由调用方明确报错让学员重试；
  * - 题目匹配：支持题目 ID、题号（第一题 / 题目一 / 1 / Q1 / 一、）与标题包含匹配。
  */
 
 const { normalizeCrop } = require('../submission/paperSubmission')
 
-const AUTO_ASSIGN_VISION_TIMEOUT_MS = 7000
+const AUTO_ASSIGN_VISION_TIMEOUT_MS = 12000
+/** 切分结果校对（输出前二次校验）超时：失败不阻断主流程，沿用初版 crop */
+const AUTO_ASSIGN_VERIFY_TIMEOUT_MS = 8000
 const AUTO_ASSIGN_CONCURRENCY = 4
-/** 视觉批量识别总预算（毫秒）；超过后剩余页走页序兜底，避免 HTTP 函数 60s 超时 */
+/** 视觉批量识别总预算（毫秒）；逐页由前端分次调用，超时页会明确失败提示重试 */
 const AUTO_ASSIGN_TOTAL_BUDGET_MS = 34000
 
 const CN_DIGIT = Object.freeze({
@@ -217,9 +219,11 @@ function parseAutoAssignModelText(text) {
     []
   const items = []
   for (let i = 0; i < rawItems.length; i += 1) {
+    // 支持 crops 数组（一题多块）与旧版单个 crop：统一拆成扁平切片
     const item = rawItems[i]
     let label = ''
-    let cropRaw = null
+    let cropList = []
+    let cropProvided = false
     if (typeof item === 'string' || typeof item === 'number') {
       label = String(item)
     } else if (item && typeof item === 'object') {
@@ -240,21 +244,53 @@ function parseAutoAssignModelText(text) {
                       ? item.id
                       : ''
       )
-      cropRaw = item.crop !== undefined ? item.crop : item.region !== undefined ? item.region : item.bbox
+      const areaSource =
+        item.crops !== undefined
+          ? item.crops
+          : item.parts !== undefined
+            ? item.parts
+            : item.regions !== undefined
+              ? item.regions
+              : item.crop !== undefined
+                ? item.crop
+                : item.region !== undefined
+                  ? item.region
+                  : item.bbox
+      if (areaSource !== undefined) {
+        cropProvided = true
+        const list = Array.isArray(areaSource) ? areaSource : [areaSource]
+        for (let k = 0; k < list.length; k += 1) {
+          const rawCrop = list[k] && typeof list[k] === 'object' && list[k].crop !== undefined ? list[k].crop : list[k]
+          if (rawCrop && typeof rawCrop === 'object') {
+            const normalized = normalizeCrop(rawCrop)
+            if (normalized) cropList.push(normalized)
+          }
+        }
+        if (!cropList.length) {
+          // 模型明确给了 crops 但全部非法：跳过该题，不误按整页切
+          continue
+        }
+      }
     }
     label = label.trim()
     if (!label) continue
-    let crop = null
-    if (cropRaw && typeof cropRaw === 'object') {
-      const normalized = normalizeCrop(cropRaw)
-      if (normalized) crop = normalized
+    if (!cropProvided) {
+      items.push({ label: label, crop: null })
+      continue
     }
-    items.push({ label: label, crop: crop })
+    for (let k = 0; k < cropList.length; k += 1) {
+      items.push({ label: label, crop: cropList[k] })
+    }
   }
   return { rotate: rotate, confidence: confidence, items: items }
 }
 
-/** 构造视觉模型「方向 + 题目归属」提示词 */
+/**
+ * 构造视觉模型「题目归属」提示词。
+ * 注意：方向判定已由专用提示词完成、服务端已转正并去边；这里模型看到的就是最终图，
+ * 所以 crop 直接以「当前输入图片」为坐标，不再做旋转换算。
+ * crop 只框作答正文与作答框边框，排除页边留白/桌面/页眉页脚。
+ */
 function buildAutoAssignPrompt(questions) {
   const list = (Array.isArray(questions) ? questions : []).map(function (q, index) {
     return {
@@ -263,23 +299,234 @@ function buildAutoAssignPrompt(questions) {
     }
   })
   return [
-    '你是试卷作答图片整理器。输入是学员整卷作答中的一页照片，可能侧着或倒着。请只做两件事：',
-    '1) 判断让文字正立需要把当前图片顺时针旋转多少度：rotate 取 0 / 90 / 180 / 270（0=已正立；90=需顺时针转 90°；180=倒置；270=需顺时针转 270°）。',
-    '2) 在旋转正立后的图片上，判断这一页包含本卷哪些题目（只能从下面题目清单里选），并给出每个题目在这页上的作答区域 crop：相对正立后整图的归一化坐标 {"x":0~1,"y":0~1,"width":0~1,"height":0~1}；若整页都属于这一题，用 {"x":0,"y":0,"width":1,"height":1}。一页含多道题时，请分别给出各自区域（按纵向/横向切分），保证不重叠或尽量少重叠。',
-    '3) 不要转写作答文字，不要解释，只输出一个 JSON 对象，不要 markdown 代码块：',
-    '{"rotate":0,"confidence":0.9,"questions":[{"no":"题目一","crop":{"x":0,"y":0,"width":1,"height":0.5}}]}',
+    '你是试卷作答图片整理器。输入是学员整卷作答中的一页照片，已经由系统转正（未裁切页面边缘，rotate 固定输出 0）。',
+    '请判断这一页包含本卷哪些题目（只能从下面题目清单里选），并给出每个题目在【当前输入图片】上的每一块作答区域：坐标以当前图片宽高为基准，相对整图归一化 {"x":0~1,"y":0~1,"width":0~1,"height":0~1}（x,y 为区域左上角，宽高为区域尺寸）。',
+    '【切块规则——一题多块有严格限制】同一道题在本页通常只有 1 块。只有中间确实被其它题目、明显空白分隔或不同答题框隔开的「两块」作答区域（一题多块仅限这两块），才在该题的 crops 数组里各给一个 crop（同一题同一页最多 2 块）。禁止把一个连续作答区按上下左右象限、行列网格、每几行拆成多块；也不要只框其中一块或把中间夹着其它题的一个大框全框进来。如果本题在本页只有一块，crops 里写 1 个。',
+    '每一页只标注确实出现在本页的题目：如果某题作答只在其它页，本页不要为它给框；某道题跨页续写时，只在本页确实有续写内容的页上标出本页 crop。',
+    '【关键——不能切掉作答内容 / 必须包含作答框边框 / 右侧与底部要留足】每个 crop 必须完整覆盖该块的全部手写作答（含首字、首行、行尾、末字、标点、批注和涂改）。如果作答区域有印刷的答题框/方格/表格边框，crop 必须把整个边框（上、下、左、右四条边）完整包含在内，不能只框框内文字而把边框切掉；尤其是右侧与底部：x+width 与 y+height 必须到照片边缘或明显越过最右侧/最底部的边框与行尾文字，绝不能紧贴字迹结束（给出坐标后请再核对右边和底边是否留了余量）。边框外再留约 3%~5% 余量（右侧/底部至少 5%）。宁可整块稍大，也绝不能切掉笔迹、半个字或边框；不要把相邻题目的正文和边框框进来。',
+    'crop 须排除页边留白、桌面背景、页眉页脚、试卷标题、页码等非作答内容；不要为了避开照片边缘的杂物而缩小或偏移 crop，更不要切掉作答框边框。',
+    '【题与题的边界——严防切多 / 切少】一页有多道题时，必须为每一道在本页有作答的题目单独给出 crop，严禁漏题，也严禁把两道题合并进一个 crop（如果两题相邻或标题栏挨着，也必须以它们之间的标题栏/分隔为界拆开）。每个 crop 只能包含本题自己的作答内容与本题作答框边框：不得包含任何「第X题」标题栏、题号条、粉色/彩色分栏条或分隔条（例如第四题作答区上方的「第四题」粉色栏属于下一题标题，不能框进第三题/上一题的 crop），也不得包含上一题或下一题的作答文字与答题框；crop 上边界从本题标题栏下方（本题作答框上边框上方一点）开始，下边界在下一题标题栏上方结束。',
+    '一页含多道题时，请分别给出各自区域（按纵向/横向切分），保证不重叠或尽量少重叠。',
+    '不要转写作答文字，不要解释，只输出一个 JSON 对象，不要 markdown 代码块：',
+    '{"rotate":0,"confidence":0.9,"questions":[{"no":"题目一","crops":[{"x":0,"y":0,"width":1,"height":0.4},{"x":0,"y":0.6,"width":1,"height":0.3}]},{"no":"题目二","crops":[{"x":0,"y":0.42,"width":1,"height":0.16}]}]}',
     '题目清单（no 必须原样使用清单中的 no；若这一页不属于清单中任何题目，questions 返回空数组）：',
     JSON.stringify(list)
   ].join('\n')
 }
 
 /**
- * 纯逻辑：把每页的模型识别结果（或缺失/失败）合并成最终切分归属。
+ * 构造「切分结果校对」提示词：把初版 crop 交给视觉模型核对/修正，专门解决
+ * 切多（包含上一题/下一题标题栏或作答区）、切少（漏题、把两题并成一题）和右侧/底部截断。
+ */
+function buildAutoAssignVerifyPrompt(questions, proposedItems) {
+  const list = Array.isArray(questions) ? questions : []
+  const noByQid = {}
+  const promptList = list.map(function (q, index) {
+    const qid = normalizeQuestionId(q, index)
+    const no = String((q && (q.question_no || q.no)) || '第 ' + (index + 1) + ' 题')
+    noByQid[qid] = no
+    return { no: no, title: String((q && q.title) || '') }
+  })
+  const proposed = []
+  ;(Array.isArray(proposedItems) ? proposedItems : []).forEach(function (item) {
+    if (!item || typeof item !== 'object') return
+    const label = String(item.label || '').trim()
+    const qid = matchQuestionLabel(label, list)
+    if (!qid) return
+    const crop = item.crop ? normalizeCrop(item.crop) : null
+    if (!crop) return
+    proposed.push({ no: noByQid[qid] || label, crop: crop })
+  })
+  return [
+    '你是试卷切分结果校对员。输入是学员整卷作答中的一页照片（已经由系统转正、未裁切页面边缘，rotate 固定输出 0），以及初版识别出的每道题裁切框（坐标以当前输入图片为基准，相对整图归一化 {"x":0~1,"y":0~1,"width":0~1,"height":0~1}）。',
+    '请对照图片逐题核对初版裁切框，修正切多、切少、漏题与边界错位，输出修正后的最终切分 JSON：{"rotate":0,"confidence":0.9,"questions":[{"no":"题目一","crops":[{"x":0,"y":0,"width":1,"height":0.4}]}]}',
+    '【必须严格遵守】',
+    '1. 每个 crop 只能包含本题自己的作答内容与本题作答框的完整边框：绝不能包含上一题或下一题的作答文字、答题框；绝不能包含任何「第X题」标题栏、题号条、粉色/彩色分栏条或分隔条（如作答区上方的「第四题」粉色栏是下一题的标题，不能框进上一题/第三题的 crop）。crop 上边界必须在本题标题栏下方、本题作答框上边框上方一点；下边界必须在下一题标题栏上方结束。',
+    '2. 本页上实际出现作答的每一道题都必须单独给出 crop，不得漏题；初版如果漏了某题或把两道题合并进一个 crop，必须拆开/补上分别给出；同一题在同一页只有连续一整块时只给 1 个 crop，明确被隔开的两块才给 2 个。',
+    '3. 不得切掉本题作答框的右边框、下边框和行尾文字：crop 右/下边界留出约 3%~5% 余量（越过本题答题框右边框/下边框一点）；但不要越过下一题标题栏。',
+    '4. 题目清单（no 必须原样使用清单中的 no；本页不属于清单中任何题目的作答不要给框）：',
+    JSON.stringify(promptList),
+    '5. 初版裁切框（供核对修正）：',
+    JSON.stringify(proposed),
+    '只输出最终 JSON，不要 markdown 代码块，不要解释。'
+  ].join('\n')
+}
+
+/**
+ * 合并校对结果与初版结果（纯逻辑）：
+ * - 校对结果按题目覆盖初版（同一题以校对后的 crops 为准，解决切多/切少/并题）；
+ * - 校对漏掉的初版题目保留初版 crop（避免校对模型漏输出导致整题丢失）；
+ * - 校对额外发现、初版没有的题目也补进来；
+ * - 无法匹配题目的条目原样保留（后续 planAutoAssignments 会忽略）。
+ * @param {Array} originalItems [{label,crop}]
+ * @param {Array} verifiedItems [{label,crop}]
+ * @returns {Array} [{label,crop}]
+ */
+function mergeVerifiedAssignItems(originalItems, verifiedItems, questions) {
+  const list = Array.isArray(questions) ? questions : []
+  const collect = function (items) {
+    const byQid = {}
+    const rest = []
+    ;(Array.isArray(items) ? items : []).forEach(function (item) {
+      if (!item || typeof item !== 'object') return
+      const qid = matchQuestionLabel(String(item.label || '').trim(), list)
+      if (!qid) {
+        if (item.label) rest.push({ label: item.label, crop: item.crop || null })
+        return
+      }
+      if (!byQid[qid]) byQid[qid] = []
+      byQid[qid].push({ crop: item.crop || null })
+    })
+    return { byQid: byQid, rest: rest }
+  }
+  const orig = collect(originalItems)
+  const ver = collect(verifiedItems)
+  const verKeys = Object.keys(ver.byQid)
+  if (!verKeys.length) return Array.isArray(originalItems) ? originalItems.slice() : []
+  const out = []
+  const seen = {}
+  Object.keys(orig.byQid).forEach(function (qid) {
+    seen[qid] = true
+    const source = ver.byQid[qid] && ver.byQid[qid].length ? ver.byQid[qid] : orig.byQid[qid]
+    source.forEach(function (entry) {
+      out.push({ label: qid, crop: entry.crop || null })
+    })
+  })
+  verKeys.forEach(function (qid) {
+    if (seen[qid]) return
+    ver.byQid[qid].forEach(function (entry) {
+      out.push({ label: qid, crop: entry.crop || null })
+    })
+  })
+  orig.rest.forEach(function (item) { out.push(item) })
+  return out
+}
+
+/** 同页不同题目的 crop 若仍相互重叠：按上下关系中点切开并留 0.4% 间隙，保证不会互相带入另一题内容 */
+function clampCrossQuestionCrops(chosen) {
+  const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
+  const list = chosen.map(function (entry) {
+    const c = entry.crop && typeof entry.crop === 'object' ? entry.crop : null
+    return {
+      qid: entry.qid,
+      crop: c ? { x: Number(c.x), y: Number(c.y), width: Number(c.width), height: Number(c.height) } : null
+    }
+  })
+  const boxes = list.filter(function (entry) {
+    return entry.crop &&
+      [entry.crop.x, entry.crop.y, entry.crop.width, entry.crop.height].every(function (v) { return Number.isFinite(v) })
+  })
+  for (let pass = 0; pass < 8; pass += 1) {
+    let changed = false
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i]
+        const b = boxes[j]
+        if (a.qid === b.qid) continue
+        const aC = a.crop
+        const bC = b.crop
+        const xOverlap = Math.min(aC.x + aC.width, bC.x + bC.width) - Math.max(aC.x, bC.x)
+        if (xOverlap <= 0.02) continue
+        const aBottom = aC.y + aC.height
+        const bBottom = bC.y + bC.height
+        const yOverlap = Math.min(aBottom, bBottom) - Math.max(aC.y, bC.y)
+        if (yOverlap <= 0.008) continue
+        const upper = aC.y <= bC.y ? a : b
+        const lower = upper === a ? b : a
+        const uC = upper.crop
+        const lC = lower.crop
+        const uTop = uC.y
+        const uBottom = uC.y + uC.height
+        const lTop = lC.y
+        const lBottom = lC.y + lC.height
+        if (lBottom - uTop < 0.06) continue
+        let cut = (uBottom + lTop) / 2
+        cut = Math.max(uTop + 0.02, Math.min(lBottom - 0.02, cut))
+        const gap = 0.004
+        const newUpperBottom = Math.max(uTop + 0.02, cut - gap / 2)
+        const newLowerTop = Math.min(lBottom - 0.02, cut + gap / 2)
+        if (Math.abs(newUpperBottom - uBottom) > 1e-6) {
+          uC.height = round6(Math.max(0.02, newUpperBottom - uTop))
+          changed = true
+        }
+        if (Math.abs(newLowerTop - lTop) > 1e-6) {
+          lower.crop.y = round6(newLowerTop)
+          lower.crop.height = round6(Math.max(0.02, lBottom - newLowerTop))
+          changed = true
+        }
+      }
+    }
+    if (!changed) break
+  }
+  boxes.forEach(function (entry) {
+    entry.crop.x = round6(Math.max(0, Math.min(1 - 0.02, entry.crop.x)))
+    entry.crop.y = round6(Math.max(0, Math.min(1 - 0.02, entry.crop.y)))
+    entry.crop.width = round6(Math.max(0.02, Math.min(1 - entry.crop.x, entry.crop.width)))
+    entry.crop.height = round6(Math.max(0.02, Math.min(1 - entry.crop.y, entry.crop.height)))
+  })
+  return list
+}
+
+function cropAreaOf(crop) {
+  return Math.max(0, crop.width) * Math.max(0, crop.height)
+}
+
+function cropsGap(a, b) {
+  const gapX = Math.max(a.x - (b.x + b.width), b.x - (a.x + a.width))
+  const gapY = Math.max(a.y - (b.y + b.height), b.y - (a.y + a.height))
+  return Math.max(gapX, gapY)
+}
+
+function unionCropRect(a, b) {
+  const x = Math.max(0, Math.min(a.x, b.x))
+  const y = Math.max(0, Math.min(a.y, b.y))
+  const right = Math.min(1, Math.max(a.x + a.width, b.x + b.width))
+  const bottom = Math.min(1, Math.max(a.y + a.height, b.y + b.height))
+  const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
+  const width = round6(right - x)
+  const height = round6(bottom - y)
+  if (width <= 0 || height <= 0) return null
+  return { x: round6(x), y: round6(y), width: width, height: height }
+}
+
+/**
+ * 合并同一页同一题的相邻/重叠 crop（例如模型把一块连续作答按 2×2 象限拆成 4 个框）。
+ * 只有在两个方向上都相邻（间隙 ≤ tolerance）或重叠时才合并；真正分开的两部分保持独立。
+ */
+function mergeConnectedCrops(crops, tolerance) {
+  const list = (Array.isArray(crops) ? crops : []).filter(function (c) {
+    return c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.y)) &&
+      Number.isFinite(Number(c.width)) && Number.isFinite(Number(c.height))
+  }).map(function (c) { return { x: Number(c.x), y: Number(c.y), width: Number(c.width), height: Number(c.height) } })
+  const tol = Number(tolerance) > 0 ? Number(tolerance) : 0.015
+  let merged = true
+  while (merged && list.length > 1) {
+    merged = false
+    outer: for (let i = 0; i < list.length; i += 1) {
+      for (let j = i + 1; j < list.length; j += 1) {
+        if (cropsGap(list[i], list[j]) <= tol) {
+          const union = unionCropRect(list[i], list[j])
+          if (union) {
+            list.splice(j, 1)
+            list[i] = union
+            merged = true
+            break outer
+          }
+        }
+      }
+    }
+  }
+  list.sort(function (a, b) { return a.y - b.y || a.x - b.x })
+  return list
+}
+
+/**
+ * 纯逻辑：把每页的模型识别结果合并成最终切分归属（仅采用模型结果，不做页序兜底）。
  * @param {{pages:Array, questions:Array, modelResults:Object}} input
  *   pages: [{id, page_no?, upload_seq?}]
  *   questions: [{question_id, question_no?, title?}]
  *   modelResults: { [pageId]: {rotate, confidence, items:[{label, crop}]} | null }
- * @returns {{assignments:Array, pageReports:Array, uncertainCount:number, uncoveredQuestionIds:string[], fallbackPages:number}}
+ * @returns {{assignments:Array, pageReports:Array, missingPages:number, uncoveredQuestionIds:string[]}}
  */
 function planAutoAssignments(input) {
   const safe = input && typeof input === 'object' ? input : {}
@@ -292,73 +539,66 @@ function planAutoAssignments(input) {
     return String((page && (page.id || page.page_id || page._id)) || `page-${index + 1}`)
   })
 
-  /** 页序兜底：把 Q 道题按顺序连续分配给 P 页，保证每题都有页、每页至少 1 题 */
-  function fallbackQuestionIndexes(pageIndex) {
-    const P = pages.length
-    const Q = questions.length
-    if (!P || !Q) return []
-    const start = Math.floor((pageIndex * Q) / P)
-    let end = Math.ceil(((pageIndex + 1) * Q) / P)
-    if (end <= start) end = start + 1
-    if (end > Q) end = Q
-    if (start >= Q) return [Q - 1]
-    const out = []
-    for (let i = start; i < end; i += 1) out.push(i)
-    return out
-  }
-
   const assignments = []
   const covered = {}
   const pageReports = []
-  let uncertainCount = 0
-  let fallbackPages = 0
+  let missingPages = 0
 
   for (let p = 0; p < pages.length; p += 1) {
     const page = pages[p]
     const pageId = pageIds[p]
     const modelResult = modelResults[pageId] && typeof modelResults[pageId] === 'object' ? modelResults[pageId] : null
     const chosen = []
-    const seenQids = {}
-    let source = 'fallback_pages'
+    // 同一页同一题可有多个切块（一题多切片）：按题分组后合并相邻/重叠的框，真正分开的块保留
+    let source = 'missing'
     let uncertain = true
     if (modelResult && Array.isArray(modelResult.items)) {
+      const byQid = {}
       for (let i = 0; i < modelResult.items.length; i += 1) {
         const item = modelResult.items[i]
         if (!item) continue
         const qid = matchQuestionLabel(item.label, questions)
-        if (!qid || seenQids[qid]) continue
-        seenQids[qid] = true
-        chosen.push({ qid: qid, crop: item.crop || null })
+        if (!qid) continue
+        if (!byQid[qid]) byQid[qid] = { crops: [], hasFull: false }
+        if (item.crop) byQid[qid].crops.push(item.crop)
+        else byQid[qid].hasFull = true
       }
+      Object.keys(byQid).forEach(function (qid) {
+        const entry = byQid[qid]
+        if (entry.hasFull) {
+          chosen.push({ qid: qid, crop: null })
+          return
+        }
+        mergeConnectedCrops(entry.crops, 0.015).forEach(function (crop) {
+          chosen.push({ qid: qid, crop: Object.assign({}, crop) })
+        })
+      })
+      // 输出前校验：同页不同题目的 crop 不得重叠（重叠按中点切开），避免一题 crop 带入另一题内容
       if (chosen.length) {
+        const clamped = clampCrossQuestionCrops(chosen)
+        chosen.length = 0
+        clamped.forEach(function (entry) { chosen.push(entry) })
         source = 'vision'
         uncertain = false
       }
     }
-    if (!chosen.length) {
-      fallbackPages += 1
-      fallbackQuestionIndexes(p).forEach(function (qIndex) {
-        const qid = questionIds[qIndex]
-        if (!qid || seenQids[qid]) return
-        seenQids[qid] = true
-        chosen.push({ qid: qid, crop: null })
-      })
-    }
+    if (!chosen.length) missingPages += 1
+    const pageQuestionIds = []
     chosen.forEach(function (entry) {
       covered[entry.qid] = true
+      if (pageQuestionIds.indexOf(entry.qid) === -1) pageQuestionIds.push(entry.qid)
       assignments.push({
         page_id: pageId,
         question_id: entry.qid,
         crop: entry.crop || null
       })
     })
-    if (uncertain) uncertainCount += 1
     pageReports.push({
       page_id: pageId,
       rotate: modelResult && typeof modelResult.rotate === 'number' ? modelResult.rotate : 0,
       source: source,
       uncertain: uncertain,
-      question_ids: chosen.map(function (entry) { return entry.qid; })
+      question_ids: pageQuestionIds
     })
   }
 
@@ -367,14 +607,17 @@ function planAutoAssignments(input) {
   return {
     assignments: assignments,
     pageReports: pageReports,
-    uncertainCount: uncertainCount,
-    fallbackPages: fallbackPages,
+    missingPages: missingPages,
     uncoveredQuestionIds: uncoveredQuestionIds
   }
 }
 
 module.exports = {
   AUTO_ASSIGN_VISION_TIMEOUT_MS,
+  AUTO_ASSIGN_VERIFY_TIMEOUT_MS,
+  buildAutoAssignVerifyPrompt,
+  mergeVerifiedAssignItems,
+  clampCrossQuestionCrops,
   AUTO_ASSIGN_CONCURRENCY,
   AUTO_ASSIGN_TOTAL_BUDGET_MS,
   parseChineseNumber,
@@ -382,6 +625,7 @@ module.exports = {
   matchQuestionLabel,
   readTextContent,
   parseAutoAssignModelText,
+  mergeConnectedCrops,
   buildAutoAssignPrompt,
   planAutoAssignments
 }

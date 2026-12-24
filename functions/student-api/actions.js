@@ -30,8 +30,10 @@ const {
   paperEnvelope,
   paperOrientationLib,
   paperProjection,
+  paperQualityLib,
   paperSubmissionLib,
   projectRow,
+  queryAllRows,
   queryRowsOrEmpty,
   requireStudent,
   sharedModelVision,
@@ -91,15 +93,15 @@ async function actionAssignmentList(payload) {
 
   // 附上「我的提交」摘要（状态 / 页数 / 提交时间），供学员卡片显示是否已提交、是否可继续上传
   // 注意：这里只是附加信息，读取失败不应挡住作业列表（也不能直接对查询构造器链 .catch）
-  const mySubRows = await queryRowsOrEmpty(
-    db
-      .from(submissions)
-      .select('*')
-      .eq('data->>student_uid', ctx.uid)
-      .order('updated_at', { ascending: false })
-      .limit(200),
-    'assignment list my submissions'
-  )
+  const mySubRows = await queryAllRows(db, submissions, function (q) {
+    return q.eq('data->>student_uid', ctx.uid)
+  })
+  mySubRows.sort(function (a, b) {
+    const ta = String(a.updated_at || '')
+    const tb = String(b.updated_at || '')
+    if (ta !== tb) return ta < tb ? 1 : -1
+    return String(b.id || '').localeCompare(String(a.id || ''))
+  })
   const latestByAssignment = {}
   for (const row of mySubRows) {
     const d = row.data && typeof row.data === 'object' ? row.data : {}
@@ -299,24 +301,23 @@ async function actionSubmissionList(payload) {
   const { db } = await getDb()
   const submissions = await tableOf('submissions')
 
-  const result = await db
-    .from(submissions)
-    .select('*')
-    .eq('data->>student_uid', ctx.uid)
-    .order('updated_at', { ascending: false })
-    .limit(limit)
-
-  if (result.error) {
-    logInternalError('submission list', result.error)
-    return fail('SUBMISSION_LIST_FAILED', '提交列表读取失败，请重试')
-  }
-
-  // 整卷提交的逐题切分子提交由父提交代表（父提交自身也在列表里），单列子提交会造成重复报告项
-  const items = (Array.isArray(result.data) ? result.data : [])
+  // 先分页读取全部本人提交再过滤软删除/整卷子提交、按更新时间排序取 limit 条：
+  // 不能先 .limit(limit) 再过滤——软删除记录与重切产生的旧子提交会占满名额，把有效提交挤出列表。
+  const allRows = await queryAllRows(db, submissions, function (q) {
+    return q.eq('data->>student_uid', ctx.uid)
+  })
+  const items = allRows
     .filter(function (row) {
       const d = row && row.data && typeof row.data === 'object' ? row.data : {}
       return d.is_deleted !== true && !paperSubmissionLib.isPaperChildData(d)
     })
+    .sort(function (a, b) {
+      const ta = String(a.updated_at || '')
+      const tb = String(b.updated_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(a.id || '').localeCompare(String(b.id || ''))
+    })
+    .slice(0, limit)
     .map(projectRow)
   // 附加题目/试卷标题：学员「我的报告」按题或按卷出报告时需要区分是哪道题（读取失败不阻断列表）
   const questions = await tableOf('questions')
@@ -342,10 +343,9 @@ async function actionSubmissionList(payload) {
             .join(' · ') || '整卷提交'
 
         // 汇总逐题切分子提交：老师逐题终审完成后，整卷提交对外呈现为「已终审」并可查看整卷报告
-        const childRows = await queryRowsOrEmpty(
-          db.from(submissions).select('*').eq('data->>paper_submission_id', item._id).limit(100),
-          'submission list paper children'
-        )
+        const childRows = await queryAllRows(db, submissions, function (q) {
+          return q.eq('data->>paper_submission_id', item._id)
+        })
         const liveChildren = childRows
           .filter(function (row) {
             const d = row && row.data && typeof row.data === 'object' ? row.data : {}
@@ -434,17 +434,15 @@ async function actionSubmissionGet(payload) {
     return fail('FORBIDDEN', '无权查看该提交', { submission_id: submissionId })
   }
 
-  const pageRows = (await queryRowsOrEmpty(
-    db
-      .from(pagesTable)
-      .select('*')
-      .eq('data->>submission_id', submissionId)
-      .order('data->>page_no', { ascending: true })
-      .limit(20),
-    'submission get pages'
-  )).filter(function (row) {
+  const pageRows = (await queryAllRows(db, pagesTable, function (q) {
+    return q.eq('data->>submission_id', submissionId)
+  })).filter(function (row) {
     const d = row && row.data && typeof row.data === 'object' ? row.data : {}
     return d.is_deleted !== true
+  }).sort(function (a, b) {
+    const pa = Number((a.data || {}).page_no) || 0
+    const pb = Number((b.data || {}).page_no) || 0
+    return pa - pb || String(a.id || '').localeCompare(String(b.id || ''))
   })
 
   const reviewList = await queryRowsOrEmpty(
@@ -582,10 +580,9 @@ async function actionReportPaperGet(payload) {
     if (reportScope === 'question') {
       questionRows = [anchorQuestionRow]
     } else if (paperId) {
-      questionRows = await queryRowsOrEmpty(
-        db.from(questions).select('*').eq('data->>paper_id', paperId).limit(MAX_LIMIT),
-        'report paper questions'
-      )
+      questionRows = await queryAllRows(db, questions, function (q) {
+        return q.eq('data->>paper_id', paperId)
+      })
       questionRows = questionRows.filter(function (row) {
         if (!row) return false
         if (row.id === anchorQuestionRow.id) return true
@@ -597,10 +594,9 @@ async function actionReportPaperGet(payload) {
     }
   } else if (paperId) {
     // 整卷提交父提交没有锚点题目：按整卷聚合全部题目
-    questionRows = await queryRowsOrEmpty(
-      db.from(questions).select('*').eq('data->>paper_id', paperId).limit(MAX_LIMIT),
-      'report paper questions'
-    )
+    questionRows = await queryAllRows(db, questions, function (q) {
+      return q.eq('data->>paper_id', paperId)
+    })
     questionRows = questionRows.filter(function (row) {
       if (!row) return false
       const d = row.data && typeof row.data === 'object' ? row.data : {}
@@ -633,15 +629,15 @@ async function actionReportPaperGet(payload) {
   }
 
   const classId = String(anchorData.class_id || '').trim()
-  const mySubmissions = await queryRowsOrEmpty(
-    db
-      .from(submissions)
-      .select('*')
-      .eq('data->>student_uid', ctx.uid)
-      .order('updated_at', { ascending: false })
-      .limit(MAX_LIMIT),
-    'report my submissions'
-  )
+  const mySubmissions = await queryAllRows(db, submissions, function (q) {
+    return q.eq('data->>student_uid', ctx.uid)
+  })
+  mySubmissions.sort(function (a, b) {
+    const ta = String(a.updated_at || '')
+    const tb = String(b.updated_at || '')
+    if (ta !== tb) return ta < tb ? 1 : -1
+    return String(a.id || '').localeCompare(String(b.id || ''))
+  })
 
   const items = []
   const missing = []
@@ -651,6 +647,7 @@ async function actionReportPaperGet(payload) {
     const qNo = String(qData.question_no || '').trim()
     const candidates = mySubmissions.filter(function (row) {
       const d = row.data && typeof row.data === 'object' ? row.data : {}
+      if (d.is_deleted === true) return false
       if (String(d.question_id || '') !== String(qRow.id)) return false
       // 整卷提交只聚合同一父提交下的逐题切分子提交，不与零散逐题提交混算
       if (anchorPaperParentId) {
@@ -1277,17 +1274,11 @@ async function loadPaperContextForStudent(ctx, paperId) {
     return paperFail('PAPER_NOT_FOUND', '试卷不存在或已删除', { paper_id: safePaperId })
   }
 
-  const questionsRes = await db
-    .from(questions)
-    .select('*')
-    .eq('data->>paper_id', safePaperId)
-    .limit(MAX_LIMIT)
-  if (questionsRes.error) {
-    logInternalError('paper submission load questions', questionsRes.error)
-    return paperFail('PAPER_LOAD_FAILED', '读取本卷题目失败，请重试')
-  }
+  const questionRows = await queryAllRows(db, questions, function (q) {
+    return q.eq('data->>paper_id', safePaperId)
+  })
   const liveQuestions = paperSubmissionLib.sortQuestionRows(
-    (Array.isArray(questionsRes.data) ? questionsRes.data : []).filter(function (row) {
+    questionRows.filter(function (row) {
       const d = row && row.data && typeof row.data === 'object' ? row.data : {}
       return d.is_deleted !== true
     })
@@ -1302,24 +1293,31 @@ async function loadPaperContextForStudent(ctx, paperId) {
     qidSet[row.id] = true
   })
 
-  const assignmentRes = await db
-    .from(assignments)
-    .select('*')
-    .eq('data->>class_id', ctx.classId)
-    .limit(200)
-  if (assignmentRes.error) {
-    logInternalError('paper submission load assignments', assignmentRes.error)
-    return paperFail('ASSIGNMENT_LOAD_FAILED', '读取本卷发布记录失败，请重试')
-  }
+  // 按 id 游标分页读取本班全部发布记录后再筛选本卷题目：
+  // 不能只取前 200 条——班级里历史作业/试卷积累超过 200 条后，后面发布的本卷题目（如第四、五题）
+  // 会被截掉，publishedQuestions 变成只有前几题，重新切分时模型题目清单里没有这些题，于是「切不出来」。
   const assignmentByQuestion = {}
-  ;(Array.isArray(assignmentRes.data) ? assignmentRes.data : []).forEach(function (row) {
-    const d = row && row.data && typeof row.data === 'object' ? row.data : {}
-    const qid = String(d.question_id || '')
-    if (!qid || !qidSet[qid]) return
-    if (String(d.class_id || '') !== ctx.classId) return
-    if (d.paper_id && String(d.paper_id) !== safePaperId) return
-    if (!assignmentByQuestion[qid]) assignmentByQuestion[qid] = row
-  })
+  let lastAssignmentId = ''
+  for (let page = 0; page < 50; page += 1) {
+    let pageQuery = db.from(assignments).select('*').eq('data->>class_id', ctx.classId)
+    if (lastAssignmentId) pageQuery = pageQuery.gt('id', lastAssignmentId)
+    const assignmentRes = await pageQuery.order('id', { ascending: true }).limit(200)
+    if (assignmentRes.error) {
+      logInternalError('paper submission load assignments', assignmentRes.error)
+      return paperFail('ASSIGNMENT_LOAD_FAILED', '读取本卷发布记录失败，请重试')
+    }
+    const rows = Array.isArray(assignmentRes.data) ? assignmentRes.data : []
+    rows.forEach(function (row) {
+      const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+      const qid = String(d.question_id || '')
+      if (!qid || !qidSet[qid]) return
+      if (String(d.class_id || '') !== ctx.classId) return
+      if (d.paper_id && String(d.paper_id) !== safePaperId) return
+      if (!assignmentByQuestion[qid]) assignmentByQuestion[qid] = row
+    })
+    if (rows.length < 200) break
+    lastAssignmentId = String(rows[rows.length - 1].id || '')
+  }
 
   const publishedQuestions = liveQuestions.filter(function (row) {
     return Boolean(assignmentByQuestion[row.id])
@@ -1357,17 +1355,20 @@ function failPaperContext(info) {
 }
 
 async function loadPagesOfSubmission(db, pagesTable, submissionId) {
-  const res = await db
-    .from(pagesTable)
-    .select('*')
-    .eq('data->>submission_id', submissionId)
-    .order('data->>page_no', { ascending: true })
-    .limit(30)
-  return (Array.isArray(res.data) ? res.data : [])
+  // 分页取全部页面再过滤软删除：重传/重切产生的软删除页不能占满固定条数把有效页挤掉
+  const rows = await queryAllRows(db, pagesTable, function (q) {
+    return q.eq('data->>submission_id', submissionId)
+  })
+  return rows
     .map(projectRow)
     .filter(function (page) {
       const d = page && page.data && typeof page.data === 'object' ? page.data : page || {}
       return d.is_deleted !== true
+    })
+    .sort(function (a, b) {
+      const da = a.data && typeof a.data === 'object' ? a.data : {}
+      const db2 = b.data && typeof b.data === 'object' ? b.data : {}
+      return (Number(da.page_no) || 0) - (Number(db2.page_no) || 0) || String(a.id || '').localeCompare(String(b.id || ''))
     })
 }
 
@@ -1391,12 +1392,10 @@ async function loadPaperSourcePages(db, pagesTable, parentId) {
 
 /** 旋转/裁剪整卷原图或重新切分前：旧的草稿逐题子提交整体作废，等待按新图片重新切分 */
 async function discardPaperChildren(db, submissionsTable, parentId) {
-  const childRes = await db
-    .from(submissionsTable)
-    .select('*')
-    .eq('data->>paper_submission_id', parentId)
-    .limit(100)
-  const rows = Array.isArray(childRes.data) ? childRes.data : []
+  // 分页取全部旧子提交（重切多次会累积大量已软删子提交，固定 limit 会漏掉更早的仍存活子提交）
+  const rows = await queryAllRows(db, submissionsTable, function (q) {
+    return q.eq('data->>paper_submission_id', parentId)
+  })
   const at = new Date().toISOString()
   for (let i = 0; i < rows.length; i += 1) {
     const old = rows[i]
@@ -1481,9 +1480,9 @@ function orientationThinkingPatch(runtime) {
 /**
  * 让视觉模型只看文字朝向：返回 {rotate, confidence, reason}。
  * 传输/超时/错误归一化走共享底座 shared/backend/model/vision.js；
- * 本函数只负责领域提示词与结果解析；失败抛带 code 的错误，由上层降级为尺寸兜底。
+ * 本函数只负责领域提示词与结果解析；失败抛带 code 的错误，由上层明确报错并提示重新上传/配置模型。
  */
-async function requestOrientationFromVision(runtime, dataUrl) {
+async function requestOrientationFromVision(runtime, dataUrl, timeoutMs) {
   const prompt = imagingPrompts.ORIENTATION_PROMPT
   let result
   try {
@@ -1494,7 +1493,7 @@ async function requestOrientationFromVision(runtime, dataUrl) {
       promptText: prompt.build(),
       dataUrl: dataUrl,
       maxTokens: 300,
-      timeoutMs: paperOrientationLib.ORIENTATION_VISION_TIMEOUT_MS,
+      timeoutMs: Number(timeoutMs) > 0 ? Number(timeoutMs) : paperOrientationLib.ORIENTATION_VISION_TIMEOUT_MS,
       codes: {
         timeout: 'ORIENTATION_TIMEOUT',
         requestFailed: 'ORIENTATION_REQUEST_FAILED',
@@ -1536,15 +1535,21 @@ async function autoOrientPaperPages(db, pagesTable, events, ctx, pages, rawSplit
   const runtime = await readOrientationVisionRuntime()
   const pending = pages.filter(function (page) {
     if (!page || page.orientation_checked !== true) return true
-    // 之前只按尺寸兜底判定的页：配置了视觉模型后重新精确判断（相对当前朝向再旋转）
-    return Boolean(runtime) && page.orientation_source === 'dimension_heuristic'
+    // 历史版本曾按尺寸兜底判定过的页：现在统一由视觉模型重新精确判定
+    return page.orientation_source === 'dimension_heuristic'
   })
   if (!pending.length) {
     return { ok: true, pages: pages, splits: rawSplits, report: [], rotatedCount: 0 }
   }
+  if (!runtime) {
+    return {
+      ok: false,
+      code: 'AUTO_VISION_NOT_CONFIGURED',
+      message: '尚未配置视觉模型（OCR 方案B），无法自动判断图片方向；请管理员在「应用设置」中绑定支持图片输入的视觉模型后重试'
+    }
+  }
 
   const visionResults = await mapWithConcurrency(pending, 3, async function (page) {
-    if (!runtime) return { vision: null, error: '' }
     try {
       const decision = await requestOrientationFromVision(runtime, String(page.image_data || ''))
       return { vision: decision, error: '' }
@@ -1561,50 +1566,79 @@ async function autoOrientPaperPages(db, pagesTable, events, ctx, pages, rawSplit
     const width = Number(base.width) || 0
     const height = Number(base.height) || 0
     const visionInfo = visionResults[i]
-    const decision = paperOrientationLib.pickRotationDecision({
-      vision: visionInfo.vision,
-      width: width,
-      height: height
-    })
-    let rotated = null
-    if (decision.rotate !== 0) {
-      try {
-        rotated = paperOrientationLib.rotateJpegDataUrl(base.image_data, decision.rotate)
-      } catch (error) {
-        return {
-          ok: false,
-          code: (error && error.code) || 'AUTO_ROTATE_FAILED',
-          message: (error && error.message) || '自动转正作答图片失败，请重新上传该页',
-          detail: { page_id: page.id, rotate: decision.rotate }
-        }
+    const vision = visionInfo && visionInfo.vision
+    const decision = paperOrientationLib.pickRotationDecision({ vision: vision })
+    if (!decision) {
+      return {
+        ok: false,
+        code: 'AUTO_ORIENTATION_UNKNOWN',
+        message:
+          '视觉模型未能确定该页作答图片的方向（' +
+          ((visionInfo && visionInfo.error) || (vision && vision.confidence < 0.55 ? '置信度不足' : '返回结果不可用')) +
+          '），请重新拍摄/上传更清晰的照片后重试',
+        detail: { page_id: page.id || page.page_id, page_no: Number(base.page_no) || 0 }
       }
     }
-    const nextWidth = rotated ? rotated.width : width
-    const nextHeight = rotated ? rotated.height : height
+    let processed = null
+    try {
+      processed = paperOrientationLib.rotateAndTrimJpegDataUrl(base.image_data, decision.rotate, {})
+    } catch (error) {
+      return {
+        ok: false,
+        code: (error && error.code) || 'AUTO_ROTATE_FAILED',
+        message: (error && error.message) || '自动转正/去边作答图片失败，请重新上传该页',
+        detail: { page_id: page.id || page.page_id, rotate: decision.rotate }
+      }
+    }
+    const trimmed = Boolean(processed && processed.trimmed)
+    const rotatedWidth = processed ? Number(processed.rotatedWidth) || processed.width : width
+    const rotatedHeight = processed ? Number(processed.rotatedHeight) || processed.height : height
+    const trimPx = processed && processed.trim ? processed.trim : { left: 0, top: 0, right: 0, bottom: 0 }
+    const nextWidth = processed ? processed.width : width
+    const nextHeight = processed ? processed.height : height
     const noteParts = []
     if (decision.reason) noteParts.push(decision.reason)
-    if (visionInfo.error) noteParts.push('视觉方向检测失败（' + visionInfo.error + '），按尺寸兜底')
+    if (trimmed) noteParts.push('已自动去除边缘留白')
+    const trimNormalized = trimmed
+      ? {
+          x: Math.round((trimPx.left / Math.max(1, rotatedWidth)) * 100000) / 100000,
+          y: Math.round((trimPx.top / Math.max(1, rotatedHeight)) * 100000) / 100000,
+          width: Math.round((nextWidth / Math.max(1, rotatedWidth)) * 100000) / 100000,
+          height: Math.round((nextHeight / Math.max(1, rotatedHeight)) * 100000) / 100000
+        }
+      : null
     const nextData = Object.assign({}, base, {
-      image_data: rotated ? rotated.dataUrl : base.image_data,
-      mime: rotated ? rotated.mime : (base.mime || 'image/jpeg'),
+      image_data: processed ? processed.dataUrl : base.image_data,
+      mime: processed ? processed.mime : (base.mime || 'image/jpeg'),
       width: nextWidth || width || 0,
       height: nextHeight || height || 0,
-      size: rotated ? rotated.bytes : base.size,
+      size: processed ? processed.bytes : base.size,
       original_width: base.original_width !== undefined ? base.original_width : (width || null),
       original_height: base.original_height !== undefined ? base.original_height : (height || null),
       auto_rotate: decision.rotate,
+      auto_trim: trimNormalized,
       orientation_checked: true,
       orientation_source: decision.source,
       orientation_confidence: decision.confidence,
-      orientation_uncertain: Boolean(decision.uncertain),
+      orientation_uncertain: false,
       orientation_note: noteParts.join('；'),
       orientation_checked_at: at,
       auto_rotate_at: decision.rotate !== 0 ? at : (base.auto_rotate_at || null)
     })
-    prepared.push({ page: page, data: nextData, decision: decision, error: visionInfo.error, rotated: Boolean(rotated) })
+    prepared.push({
+      page: page,
+      data: nextData,
+      decision: decision,
+      error: '',
+      transformed: Boolean(processed && (processed.rotated || trimmed)),
+      rotate: decision.rotate,
+      rotatedWidth: rotatedWidth,
+      rotatedHeight: rotatedHeight,
+      trimPx: trimPx
+    })
   }
 
-  const rotateByPage = {}
+  const transformByPage = {}
   const report = []
   for (let i = 0; i < prepared.length; i += 1) {
     const item = prepared[i]
@@ -1625,17 +1659,24 @@ async function autoOrientPaperPages(db, pagesTable, events, ctx, pages, rawSplit
     }
     // 同步内存中的页面对象，供后续 planPageSplits 使用
     Object.assign(item.page, item.data)
-    if (item.decision.rotate !== 0) rotateByPage[pageId] = item.decision.rotate
+    if (item.transformed) {
+      transformByPage[pageId] = {
+        rotate: item.rotate,
+        rotatedWidth: item.rotatedWidth,
+        rotatedHeight: item.rotatedHeight,
+        trim: item.trimPx
+      }
+    }
     report.push({
       page_id: pageId,
       page_no: Number(item.data.page_no) || 0,
-      rotate: item.decision.rotate,
+      rotate: item.rotate,
       source: item.decision.source,
       confidence: item.decision.confidence,
-      uncertain: Boolean(item.decision.uncertain),
+      uncertain: false,
       note: String(item.data.orientation_note || '')
     })
-    if (item.decision.rotate !== 0) {
+    if (item.rotate !== 0 || item.transformed) {
       await insertEventBestEffort(db, events, {
         id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
         owner_id: ctx.uid,
@@ -1646,8 +1687,8 @@ async function autoOrientPaperPages(db, pagesTable, events, ctx, pages, rawSplit
           actor_uid: ctx.uid,
           actor_name: ctx.name,
           actor_source: 'student_http',
-          reason: '切分前自动判断方向并转正 ' + item.decision.rotate + '°（' + item.decision.source + '）',
-          rotation: item.decision.rotate,
+          reason: '切分前由视觉模型判断方向并自动处理：旋转 ' + item.rotate + '°、去除边缘留白',
+          rotation: item.rotate,
           created_at: at
         },
         created_at: at,
@@ -1656,13 +1697,19 @@ async function autoOrientPaperPages(db, pagesTable, events, ctx, pages, rawSplit
     }
   }
 
-  // 裁切区域随图片旋转同步换算（仅换算被本次旋转的页，且只改提交里的 crop）
+  // 裁切区域随图片旋转与自动去边同步换算（仅换算被本次处理过的页，且只改提交里的 crop）
   const splits = (Array.isArray(rawSplits) ? rawSplits : []).map(function (item) {
     const safeItem = item && typeof item === 'object' ? item : {}
     const pid = String(safeItem.page_id || safeItem.pageId || '').trim()
-    const angle = rotateByPage[pid]
-    if (!angle || safeItem.crop === undefined || safeItem.crop === null) return item
-    const transformed = paperOrientationLib.transformCropForRotation(safeItem.crop, angle)
+    const change = transformByPage[pid]
+    if (!change || safeItem.crop === undefined || safeItem.crop === null) return item
+    const transformed = paperOrientationLib.rebaseCropAfterTrimAndRotation(
+      safeItem.crop,
+      change.rotate,
+      change.rotatedWidth,
+      change.rotatedHeight,
+      change.trim
+    )
     if (!transformed) return item
     return Object.assign({}, safeItem, { crop: transformed })
   })
@@ -1719,64 +1766,225 @@ async function requestAutoAnalyzeFromVision(runtime, dataUrl, questions) {
 }
 
 /**
+ * 切分结果二次校对（输出前校验层）：把初版 crop 与题目清单发给视觉模型核对修正，
+ * 专门修复切多（包含上一题/下一题标题栏或作答区）、切少（漏题、两题并成一题）与边界错位。
+ * 失败/超时返回 null（不阻断主流程，沿用初版 crop）。
+ */
+async function requestAutoAssignVerifyFromVision(runtime, dataUrl, questions, proposedItems) {
+  const proposed = Array.isArray(proposedItems) ? proposedItems : []
+  if (!runtime || !dataUrl || !proposed.length) return null
+  const promptText = paperAutoAssignLib.buildAutoAssignVerifyPrompt(questions, proposed)
+  let result
+  try {
+    result = await sharedModelVision.callVisionJson({
+      endpoint: runtime.endpoint,
+      apiKey: runtime.apiKey,
+      model: runtime.model,
+      promptText: promptText,
+      dataUrl: dataUrl,
+      maxTokens: 800,
+      timeoutMs: paperAutoAssignLib.AUTO_ASSIGN_VERIFY_TIMEOUT_MS,
+      codes: {
+        timeout: 'AUTO_VERIFY_TIMEOUT',
+        requestFailed: 'AUTO_VERIFY_REQUEST_FAILED',
+        httpError: 'AUTO_VERIFY_HTTP_ERROR',
+        badResponse: 'AUTO_VERIFY_BAD_RESPONSE'
+      }
+    })
+  } catch (error) {
+    return null
+  }
+  const decision = paperAutoAssignLib.parseAutoAssignModelText(result.content)
+  if (!decision || !Array.isArray(decision.items) || !decision.items.length) return null
+  return decision
+}
+
+/**
  * 整卷提交自动处理（切分前）：逐页判断方向并转正 + 识别每页包含哪些题目及按题裁切区域。
- * - 视觉模型优先（一次调用同时取方向与题目归属，crop 以转正后的整图为坐标）；
- * - 无模型/失败/超预算：按页序兜底分配（保证每题有页、每页至少归 1 题），标记 uncertain 提示老师核对；
- * - 结果写回 submission_pages（旋转后的图片、方向检测字段、auto_question_map / auto_assign_source / auto_assign_checked）。
+ * - 统一由视觉模型处理（一次调用同时取方向与题目归属；crop 以输入原图为坐标，服务端换算到旋转/去边后的新图）；
+ * - 未配置视觉模型 / 模型失败 / 置信度不足 / 识别不出题目：明确报错，不做尺寸猜测或页序兜底；
+ * - 结果写回 submission_pages（旋转去边后的图片、方向检测字段、auto_question_map / auto_assign_source / auto_assign_checked）。
  */
 function publishedQuestionsOf(info) {
   return paperProjection.publishedQuestionsOf(info)
 }
 
 /**
- * 自动判断方向/转正 + 识别每页题目归属。
- * options.allowVision=false 时只用本地尺寸兜底与页序分配（不发起任何模型网络请求，提交接口专用，保证不超时）。
- * 逐页预处理接口（paper.submission.autoPage）每页单独调用一次（allowVision=true），单次只调一次视觉模型。
+ * 自动判断方向/转正 + 识别每页题目归属（统一由视觉模型完成，不做尺寸猜测/页序兜底）。
+ * - 逐页预处理接口（paper.submission.autoPage）每页单独调用一次（allowVision=true），单次只调一次视觉模型；
+ * - 提交接口传 allowVision=false：不再发起模型请求，但要求全部页已完成模型识别，否则明确报错让前端重试；
+ * - 未配置视觉模型、模型失败/置信度不足、识别不出所属题目：一律返回明确错误，不猜测方向、不按页序乱分。
  */
+/** 模型给出的 crop 向四周微扩 1.5%（不越界），避免把笔迹边缘/半个字切掉 */
+function padVisionCrop(crop, ratio) {
+  if (!crop || typeof crop !== 'object') return null
+  const pad = Number(ratio) > 0 ? Number(ratio) : 0.015
+  const x0 = Number(crop.x)
+  const y0 = Number(crop.y)
+  const w0 = Number(crop.width)
+  const h0 = Number(crop.height)
+  if (![x0, y0, w0, h0].every(function (v) { return Number.isFinite(v) })) return null
+  const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
+  const left = Math.max(0, x0 - pad)
+  const top = Math.max(0, y0 - pad)
+  const right = Math.min(1, x0 + w0 + pad)
+  const bottom = Math.min(1, y0 + h0 + pad)
+  const width = round6(right - left)
+  const height = round6(bottom - top)
+  if (width < 0.02 || height < 0.02) return null
+  return { x: round6(left), y: round6(top), width: width, height: height }
+}
+
 async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, options) {
   const at = new Date().toISOString()
   const allowVision = !options || options.allowVision !== false
-  const runtime = allowVision ? await readOrientationVisionRuntime() : null
   const pending = pages.filter(function (page) {
     if (!page) return false
     if (page.auto_assign_checked !== true || page.orientation_checked !== true) return true
-    // 之前只能按页序/尺寸兜底的页：配置了视觉模型后允许重试一次，提升自动归属准确度
-    return Boolean(runtime) && page.auto_assign_source === 'fallback_pages'
+    // 历史版本按尺寸兜底判定过的页：现统一由视觉模型重新判定
+    if (page.orientation_source === 'dimension_heuristic') return true
+    // 历史版本识别失败的页：允许重试一次
+    return page.auto_assign_source === 'missing'
   })
 
-  // 自动归属只面向本卷已发布给本班的题目（未发布题不参与识别，避免切分落到未发布题目）
   const publishedQuestions = publishedQuestionsOf(info)
+  if (!publishedQuestions.length) {
+    return {
+      ok: false,
+      code: 'NO_PUBLISHED_QUESTIONS',
+      message: '本卷尚未发布题目给班级，无法自动识别归属'
+    }
+  }
+
+  if (pending.length && !allowVision) {
+    return {
+      ok: false,
+      code: 'AUTO_ANALYZE_NOT_READY',
+      message: '还有 ' + pending.length + ' 页作答图片未完成视觉模型识别，请稍后重试',
+      detail: {
+        pending_pages: pending.map(function (page) {
+          return String(page.id || page.page_id || '')
+        })
+      }
+    }
+  }
+
+  const runtime = pending.length ? await readOrientationVisionRuntime() : null
+  if (pending.length && !runtime) {
+    return {
+      ok: false,
+      code: 'AUTO_VISION_NOT_CONFIGURED',
+      message: '尚未配置视觉模型（OCR 方案B），无法自动识别图片方向与所属题目；请管理员在「应用设置」中绑定支持图片输入的视觉模型后重试'
+    }
+  }
 
   const visionResults = {}
-  let visionTimeoutHit = false
   if (pending.length && runtime) {
-    const startedAt = Date.now()
-    await mapWithConcurrency(pending, paperAutoAssignLib.AUTO_ASSIGN_CONCURRENCY, async function (page) {
+    await mapWithConcurrency(pending, 2, async function (page) {
       const pageId = String(page.id || page.page_id || '')
       if (!pageId) return
-      if (Date.now() - startedAt > paperAutoAssignLib.AUTO_ASSIGN_TOTAL_BUDGET_MS) {
-        visionTimeoutHit = true
-        visionResults[pageId] = { vision: null, error: 'AUTO_ANALYZE_BUDGET_EXCEEDED' }
-        return
-      }
       try {
-        const decision = await requestAutoAnalyzeFromVision(
-          runtime,
-          String(page.image_data || ''),
-          publishedQuestions
-        )
-        visionResults[pageId] = { vision: decision, error: '' }
+        const base = paperPageDataOf(page)
+        // 可重新派生的原图：新版页面上传时保存了 original_image_data；历史页面回退当前 image_data
+        const pristineImage = String(base.original_image_data || base.image_data || '')
+        if (!String(pristineImage || '').trim()) {
+          throw Object.assign(new Error('该页作答图片内容为空'), { code: 'PAGE_IMAGE_EMPTY' })
+        }
+        // 第一步：只用「方向判定」专用提示词判断文字朝向（单任务，避免与题目归属混在一次调用里被忽略）
+        const orientationDone = base.orientation_checked === true && base.orientation_source === 'vision'
+        let rotate = 0
+        let orientationReason = String(base.orientation_note || '')
+        let orientationConfidence = Number(base.orientation_confidence) || 0
+        if (!orientationDone) {
+          const orientation = await requestOrientationFromVision(runtime, pristineImage)
+          const decided = paperOrientationLib.pickRotationDecision({ vision: orientation })
+          if (!decided) {
+            throw Object.assign(new Error('模型无法确定图片方向（置信度不足）'), { code: 'AUTO_ANALYZE_FAILED' })
+          }
+          rotate = decided.rotate
+          orientationReason = String(decided.reason || '')
+          orientationConfidence = decided.confidence
+        }
+        // 第二步：服务端按判定角度转正（默认不裁页面边缘，避免切掉正文/作答框边框）。
+        // 有原图时每次都从原图重新派生（重新切分/重试不会在上一次结果上反复旋转或裁边导致累积损坏）；
+        // 历史记录已无原图时，若此前处理过则只旋转、不再裁边。
+        let processed = null
+        if (!orientationDone) {
+          const hasPristine = Boolean(String(base.original_image_data || '').trim())
+          const legacyProcessed = !hasPristine && (
+            Object.prototype.hasOwnProperty.call(base, 'auto_trim') ||
+            (base.original_width !== undefined && base.original_width !== null)
+          )
+          const trimOptions = legacyProcessed
+            ? { trim: { maxTrimRatio: 0, minContentRatio: 1 } }
+            : {}
+          processed = paperOrientationLib.rotateAndTrimJpegDataUrl(pristineImage, rotate, trimOptions)
+          // 方向复核：在转正后的图上再判一次方向；模型仍认为明显偏转（置信度>=0.75）时追加旋转纠正。
+          // 复试只旋转、不裁边，不改写已确定的 trim 结果。
+          try {
+            // 复核只再判一次方向（超时更短，复核失败不影响主流程）；仅在改写方向时避免与首次判定同样长等待
+            const recheck = await requestOrientationFromVision(runtime, processed.dataUrl, 5000)
+            const recheckDecision = paperOrientationLib.pickRotationDecision({ vision: recheck })
+            if (recheckDecision && recheckDecision.rotate !== 0 && recheckDecision.confidence >= 0.75) {
+              const fixed = paperOrientationLib.rotateAndTrimJpegDataUrl(processed.dataUrl, recheckDecision.rotate, {
+                trim: { maxTrimRatio: 0, minContentRatio: 1 }
+              })
+              processed = fixed
+              rotate = (rotate + recheckDecision.rotate) % 360
+              orientationReason = (orientationReason ? orientationReason + '；' : '') + '方向复核追加旋转 ' + recheckDecision.rotate + '°'
+              orientationConfidence = Math.max(orientationConfidence, recheckDecision.confidence)
+            }
+          } catch (verifyError) {
+            // 复核失败不影响主流程（按首次判定结果继续）
+          }
+        }
+        const assignImage = processed ? processed.dataUrl : String(base.image_data || '')
+        // 第三步：在已正立的图上识别每页题目归属与裁切区域（crop 直接以该最终图为坐标，无需再做换算）
+        let assign = await requestAutoAnalyzeFromVision(runtime, assignImage, publishedQuestions)
+        // 第四步（输出前校验）：一页多题、或单块区域过大（疑似把多道题框在一起/切多切少）时，
+        // 把初版 crop 交视觉模型二次核对并修正；失败/超时沿用初版，不阻断后台处理。
+        let verifyApplied = false
+        const proposedItems = Array.isArray(assign && assign.items) ? assign.items : []
+        const multiQuestionPage = proposedItems.length > 1
+        const oversizedCrop = proposedItems.some(function (item) {
+          const c = item && item.crop && typeof item.crop === 'object' ? item.crop : null
+          if (!c) return false
+          const h = Number(c.height) || 0
+          const w = Number(c.width) || 0
+          const area = h * w
+          return h >= 0.5 || area >= 0.5 || (w >= 0.9 && h >= 0.35)
+        })
+        if (proposedItems.length && (multiQuestionPage || oversizedCrop)) {
+          const verified = await requestAutoAssignVerifyFromVision(runtime, assignImage, publishedQuestions, proposedItems)
+          if (verified && Array.isArray(verified.items) && verified.items.length) {
+            const mergedItems = paperAutoAssignLib.mergeVerifiedAssignItems(proposedItems, verified.items, publishedQuestions)
+            if (Array.isArray(mergedItems) && mergedItems.length) {
+              assign = Object.assign({}, assign, { items: mergedItems })
+              verifyApplied = true
+            }
+          }
+        }
+        visionResults[pageId] = {
+          result: {
+            rotate: rotate,
+            orientationReason: orientationReason,
+            orientationConfidence: orientationConfidence,
+            processed: processed,
+            assign: assign,
+            verifyApplied: verifyApplied
+          },
+          error: ''
+        }
       } catch (error) {
-        visionResults[pageId] = { vision: null, error: (error && error.code) || 'AUTO_ANALYZE_FAILED' }
+        visionResults[pageId] = {
+          result: null,
+          error: (error && error.message) || (error && error.code) || 'AUTO_ANALYZE_FAILED'
+        }
       }
-    })
-  } else if (pending.length) {
-    pending.forEach(function (page) {
-      visionResults[String(page.id || page.page_id || '')] = { vision: null, error: '' }
     })
   }
 
-  // 1) 先在内存完成逐页旋转与模型结果整理（失败不产生半写状态）
+  // 1) 先在内存完成逐页旋转、去边与模型结果整理（任何一页失败都不产生半写状态）
   const preparedById = {}
   const modelResults = {}
   for (let i = 0; i < pages.length; i += 1) {
@@ -1788,8 +1996,16 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
     const prevHeight = Number(base.height) || 0
 
     if (!isPending) {
-      // 已处理过的页：沿用当前已转正图片与已识别归属
+      // 已完成模型识别的页：沿用当前已转正图片与已识别归属
       const stored = Array.isArray(base.auto_question_map) ? base.auto_question_map : []
+      if (!stored.length || base.auto_assign_source !== 'vision') {
+        return {
+          ok: false,
+          code: 'AUTO_ANALYZE_NOT_READY',
+          message: '作答图片尚未完成视觉模型识别，请稍后重试',
+          detail: { page_id: pageId }
+        }
+      }
       modelResults[pageId] = {
         rotate: 0,
         confidence: 1,
@@ -1797,108 +2013,141 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
           return { label: String(item.question_id || ''), crop: item.crop || null }
         })
       }
-      preparedById[pageId] = { page: page, data: base, changed: false, rotate: 0, source: String(base.orientation_source || 'stored'), uncertain: Boolean(base.auto_assign_uncertain) }
+      preparedById[pageId] = { page: page, data: base, changed: false, rotate: 0, source: 'vision', transformed: false }
       continue
     }
 
-    const visionInfo = visionResults[pageId] || { vision: null, error: '' }
-    const visionPayload = visionInfo.vision
-    const decision = paperOrientationLib.pickRotationDecision({
-      vision: visionPayload
-        ? { rotate: visionPayload.rotate, confidence: visionPayload.confidence, reason: '' }
-        : null,
-      width: prevWidth,
-      height: prevHeight
-    })
-    let rotated = null
-    if (decision.rotate !== 0) {
-      try {
-        rotated = paperOrientationLib.rotateJpegDataUrl(base.image_data, decision.rotate)
-      } catch (error) {
-        return {
-          ok: false,
-          code: (error && error.code) || 'AUTO_ROTATE_FAILED',
-          message: (error && error.message) || '自动转正作答图片失败，请重新上传该页',
-          detail: { page_id: pageId, rotate: decision.rotate }
-        }
+    const outcome = visionResults[pageId] || { result: null, error: 'AUTO_ANALYZE_FAILED' }
+    if (!outcome.result) {
+      return {
+        ok: false,
+        code: 'AUTO_ANALYZE_FAILED',
+        message:
+          '第 ' + (Number(base.page_no) || i + 1) + ' 页作答图片后台识别失败（' + outcome.error + '），请稍后重试',
+        detail: { page_id: pageId, page_no: Number(base.page_no) || i + 1, error: outcome.error }
       }
     }
-    const nextWidth = rotated ? rotated.width : prevWidth
-    const nextHeight = rotated ? rotated.height : prevHeight
-
-    // 只有方向判定来自视觉模型时才采用模型给的题目归属/裁切（其 crop 以正立后图片为坐标）
-    if (visionPayload && decision.source === 'vision') {
-      modelResults[pageId] = visionPayload
-    } else {
-      modelResults[pageId] = { rotate: 0, confidence: 0, items: [] }
+    const result = outcome.result
+    const assign = result.assign && typeof result.assign === 'object' ? result.assign : {}
+    const rawItems = Array.isArray(assign.items) ? assign.items : []
+    const transformedItems = []
+    for (let itemIndex = 0; itemIndex < rawItems.length; itemIndex += 1) {
+      const rawItem = rawItems[itemIndex] && typeof rawItems[itemIndex] === 'object' ? rawItems[itemIndex] : {}
+      const label = String(rawItem.label || '').trim()
+      if (!label) continue
+      // 识别基于「已转正并去边的最终图」，crop 直接就是最终图坐标；
+      // 这里保留原始 crop 供相邻块合并，外扩留边在落库切片时统一做（applyPaperSplit），避免先扩边导致相邻块误合并
+      transformedItems.push({ label: label, crop: rawItem.crop || null })
+    }
+    if (!transformedItems.length) {
+      return {
+        ok: false,
+        code: 'AUTO_ASSIGN_UNMATCHED',
+        message:
+          '第 ' + (Number(base.page_no) || i + 1) + ' 页图片中未识别出本卷任何题目的作答区域，请重新上传该页或联系老师核对题目清单',
+        detail: { page_id: pageId, page_no: Number(base.page_no) || i + 1 }
+      }
+    }
+    modelResults[pageId] = {
+      rotate: 0,
+      confidence: Number(assign.confidence) || 0.8,
+      items: transformedItems
     }
 
+    const processed = result.processed
+    const trimmed = Boolean(processed && processed.trimmed)
+    const trimPx = processed && processed.trim ? processed.trim : { left: 0, top: 0, right: 0, bottom: 0 }
+    const rotatedWidth = processed ? Number(processed.rotatedWidth) || processed.width : prevWidth
+    const rotatedHeight = processed ? Number(processed.rotatedHeight) || processed.height : prevHeight
+    const nextWidth = processed ? processed.width : prevWidth
+    const nextHeight = processed ? processed.height : prevHeight
+    const rotate = Number(result.rotate) || 0
+    const trimNormalized = trimmed
+      ? {
+          x: Math.round((trimPx.left / Math.max(1, rotatedWidth)) * 100000) / 100000,
+          y: Math.round((trimPx.top / Math.max(1, rotatedHeight)) * 100000) / 100000,
+          width: Math.round((nextWidth / Math.max(1, rotatedWidth)) * 100000) / 100000,
+          height: Math.round((nextHeight / Math.max(1, rotatedHeight)) * 100000) / 100000
+        }
+      : null
+    const baseNote = String(result.orientationReason || base.orientation_note || '')
     const nextData = Object.assign({}, base, {
-      image_data: rotated ? rotated.dataUrl : base.image_data,
-      mime: rotated ? rotated.mime : (base.mime || 'image/jpeg'),
+      image_data: processed ? processed.dataUrl : base.image_data,
+      mime: processed ? processed.mime : (base.mime || 'image/jpeg'),
       width: nextWidth || prevWidth || 0,
       height: nextHeight || prevHeight || 0,
-      size: rotated ? rotated.bytes : base.size,
+      size: processed ? processed.bytes : base.size,
       original_width: base.original_width !== undefined ? base.original_width : (prevWidth || null),
       original_height: base.original_height !== undefined ? base.original_height : (prevHeight || null),
-      auto_rotate: decision.rotate,
+      auto_rotate: rotate,
+      auto_trim: trimNormalized || base.auto_trim || null,
       orientation_checked: true,
-      orientation_source: decision.source,
-      orientation_confidence: decision.confidence,
-      orientation_uncertain: Boolean(decision.uncertain),
-      orientation_note: visionInfo.error
-        ? '视觉模型识别失败（' + visionInfo.error + '），按尺寸兜底'
-        : String(decision.reason || base.orientation_note || ''),
+      orientation_source: 'vision',
+      orientation_confidence: Number(result.orientationConfidence) || Number(base.orientation_confidence) || 0,
+      orientation_uncertain: false,
+      orientation_note: baseNote + (trimmed ? '；已自动去除边缘留白' : ''),
       orientation_checked_at: at,
-      auto_rotate_at: decision.rotate !== 0 ? at : (base.auto_rotate_at || null)
+      auto_rotate_at: rotate !== 0 ? at : (base.auto_rotate_at || null)
     })
     preparedById[pageId] = {
       page: page,
       data: nextData,
-      transformed: Boolean(rotated),
-      rotate: decision.rotate,
-      source: decision.source,
-      uncertain: Boolean(decision.uncertain),
+      transformed: Boolean(processed && (processed.rotated || trimmed)),
+      rotate: rotate,
+      source: 'vision',
       changed: true
     }
   }
 
-  // 2) 规划页面 → 题目归属（模型结果优先，缺失页走页序兜底）
+  // 2) 规划页面 → 题目归属（只采用视觉模型结果，没有模型结果的页不会乱分）
   const plan = paperAutoAssignLib.planAutoAssignments({
     pages: pages.map(function (page) { return { id: page.id || page.page_id || '' } }),
     questions: publishedQuestions,
     modelResults: modelResults
   })
+  if (plan.missingPages > 0) {
+    const missing = plan.pageReports
+      .filter(function (item) { return item.source !== 'vision' })
+      .map(function (item) { return item.page_id })
+    return {
+      ok: false,
+      code: 'AUTO_ASSIGN_UNMATCHED',
+      message: '视觉模型未能识别部分页面的题目归属，请重新上传或重试',
+      detail: { page_ids: missing }
+    }
+  }
   const reportByPage = {}
   plan.pageReports.forEach(function (item) {
     reportByPage[item.page_id] = item
   })
 
-  // 3) 写回页面：旋转后的原图 + 归属结果 + 检测标记
+  // 3) 写回页面：转正/去边后的原图 + 模型归属结果 + 检测标记
   const report = []
   for (let i = 0; i < pages.length; i += 1) {
     const page = pages[i]
     const pageId = String(page.id || page.page_id || '')
     const prep = preparedById[pageId]
     if (!prep) continue
-    const pageReport = reportByPage[pageId] || { source: 'fallback_pages', uncertain: true, rotate: 0, question_ids: [] }
-    const questionIds = pageReport.question_ids || []
-    // 只把视觉模型识别出的题目归属固化到页面；兜底（按页序）不固化，
-    // 由提交时按全部页面统一分配，避免逐页预处理时单页兜底被误当成识别结果。
-    const questionMap = pageReport.source === 'vision'
-      ? questionIds.map(function (qid) {
-          const hit = plan.assignments.find(function (a) {
-            return a.page_id === pageId && a.question_id === qid
-          })
-          return { question_id: qid, crop: hit && hit.crop ? hit.crop : null }
-        })
-      : []
+    const pageReport = reportByPage[pageId] || { source: 'missing', uncertain: true, rotate: 0, question_ids: [] }
+    const pageAssignments = plan.assignments.filter(function (a) {
+      return a.page_id === pageId
+    })
+    const questionIds = []
+    pageAssignments.forEach(function (a) {
+      if (questionIds.indexOf(a.question_id) === -1) questionIds.push(a.question_id)
+    })
+    // 同一页同一题可有多块作答：auto_question_map 每项对应一个切片 crop（按出现顺序）
+    const questionMap = pageAssignments.map(function (a) {
+      return { question_id: a.question_id, crop: a.crop || null }
+    })
     const nextData = Object.assign({}, prep.data, {
       auto_question_map: questionMap,
       auto_assign_source: pageReport.source,
-      auto_assign_uncertain: Boolean(pageReport.uncertain),
+      auto_assign_uncertain: false,
       auto_assign_checked: true,
-      auto_assign_checked_at: at
+      auto_assign_checked_at: at,
+      auto_assign_verified: Boolean(result && result.verifyApplied),
+      auto_assign_verified_at: result && result.verifyApplied ? at : null
     })
     if (prep.changed) {
       const updated = await db
@@ -1920,13 +2169,13 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       page_id: pageId,
       page_no: Number(nextData.page_no) || 0,
       rotate: prep.rotate,
-      source: pageReport.source || prep.source,
+      source: 'vision',
       confidence: Number(nextData.orientation_confidence) || 0,
-      uncertain: Boolean(pageReport.uncertain),
+      uncertain: false,
       question_ids: questionIds,
       note: String(nextData.orientation_note || '')
     })
-    if (prep.rotate !== 0) {
+    if (prep.rotate !== 0 || prep.transformed) {
       await insertEventBestEffort(db, events, {
         id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
         owner_id: ctx.uid,
@@ -1937,7 +2186,7 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
           actor_uid: ctx.uid,
           actor_name: ctx.name,
           actor_source: 'student_http',
-          reason: '提交后自动判断方向并转正 ' + prep.rotate + '°（' + prep.source + '）',
+          reason: '提交后由视觉模型判断方向并自动处理：旋转 ' + prep.rotate + '°、去除边缘留白',
           rotation: prep.rotate,
           created_at: at
         },
@@ -1946,23 +2195,6 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       })
     }
   }
-  if (visionTimeoutHit) {
-    await insertEventBestEffort(db, events, {
-      id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
-      owner_id: ctx.uid,
-      data: {
-        submission_id: String(pages[0] && (pages[0].paper_submission_id || pages[0].submission_id) || ''),
-        type: 'paper_auto_analyze_budget',
-        actor_uid: ctx.uid,
-        actor_name: ctx.name,
-        actor_source: 'student_http',
-        reason: '自动识别总预算用尽，剩余页按页序兜底分配',
-        created_at: at
-      },
-      created_at: at,
-      updated_at: at
-    })
-  }
 
   return {
     ok: true,
@@ -1970,10 +2202,10 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
     assignments: plan.assignments,
     report: report,
     rotatedCount: report.filter(function (item) { return item.rotate !== 0 }).length,
-    uncertainCount: plan.uncertainCount,
-    fallbackPages: plan.fallbackPages,
+    uncertainCount: 0,
+    fallbackPages: 0,
     uncoveredQuestionIds: plan.uncoveredQuestionIds,
-    visionUsed: Object.keys(visionResults).some(function (key) { return Boolean(visionResults[key] && visionResults[key].vision) })
+    visionUsed: true
   }
 }
 
@@ -1981,9 +2213,34 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
  * 把切分归属落库：按题目创建逐题切分子提交 + 派生页（保留整卷原件）、父提交记切分结果。
  * 供自动提交（无需学员手动切分）和兼容的手动切分端点共用。
  */
-async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentRow, parentData, info, plan, orientationReport) {
+async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentRow, parentData, info, plan, orientationReport, options) {
   const parentId = parentRow.id
+  // 切片落库前向四周外扩 3.5%，右/下再多留 3%（贴近照片边缘的右侧/底部最易显示不全）：
+  // 把作答框的印刷边框和边缘笔迹完整包含进来；同一题相邻/重叠的原始 crop 已在 planAutoAssignments 阶段合并，不会因扩边被并成一块。
+  const splitCropOf = function (crop) {
+    if (!crop || typeof crop !== 'object') return null
+    // 切片外扩：常规向四周扩 3.5%，右/下再多留一点余量（照片右侧/底部最常贴近作答框与照片边缘），
+    // 同时保留左/上 3.5%，避免再出现「右侧显示不全/边框被切掉」。
+    const base = padVisionCrop(crop, 0.035) || crop
+    const x0 = Number(crop.x)
+    const y0 = Number(crop.y)
+    const w0 = Number(crop.width)
+    const h0 = Number(crop.height)
+    if (![x0, y0, w0, h0].every(function (v) { return Number.isFinite(v) })) return base
+    const extra = 0.03
+    const left = Math.max(0, Number(base.x) || 0)
+    const top = Math.max(0, Number(base.y) || 0)
+    const right = Math.min(1, x0 + w0 + 0.035 + extra)
+    const bottom = Math.min(1, y0 + h0 + 0.035 + extra)
+    const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
+    const width = round6(Math.max(0.02, right - left))
+    const height = round6(Math.max(0.02, bottom - top))
+    return { x: round6(left), y: round6(top), width: round6(Math.min(width, 1 - left)), height: round6(Math.min(height, 1 - top)) }
+  }
   const paperId = info.paperId
+  const splitOpts = options && typeof options === 'object' ? options : {}
+  // 后台处理路径：子提交创建时即进入待初批（queued_initial）；旧的手动切分路径保持 draft
+  const readyState = splitOpts.childState === 'queued_initial' ? 'queued_initial' : 'draft'
   // 先标记旧的 draft 子提交失效（重新切分时重建，避免残留空题子提交）；整卷原件页保持不动
   await discardPaperChildren(db, submissions, parentId)
 
@@ -2029,7 +2286,7 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
       max_score: totalScore,
       question_type: String(qData.question_type || assignmentData.question_type || 'summary'),
       title: String(qData.title || assignmentData.title || ''),
-      state: 'draft',
+      state: readyState,
       final_score: null,
       answer_text: '',
       answer_length: 0,
@@ -2038,6 +2295,10 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
       page_ids: derivedPageIds,
       revision: 1,
       created_at: at
+    }
+    if (readyState === 'queued_initial') {
+      childData.submitted_at = at
+      childData.queued_initial_at = at
     }
     const insertedChild = await db.from(submissions).insert({
       id: childId,
@@ -2057,7 +2318,7 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
       title: String(qData.title || ''),
       submission_id: childId,
       page_count: group.pages.length,
-      state: 'draft'
+      state: readyState
     })
 
     // 生成该题的切分页（派生行，保留整卷原图；一图多题时同一原图可派生到多道题，
@@ -2072,13 +2333,16 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
         assignment_id: assignmentRow.id,
         question_id: qid,
         page_no: i + 1,
+        slice_order: i + 1,
         upload_seq: entry.seq,
         upload_id: 'pd_' + derivedId.replace(/^sp_/, ''),
         source_upload_id: String(sourceData.upload_id || ''),
         source_page_id: entry.page_id,
         source_page_no: Number(sourceData.page_no) || Number(sourceData.upload_seq) || entry.seq,
         page_role: paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED,
-        crop: entry.crop || null,
+        crop: splitCropOf(entry.crop),
+        // 来源页是否保存了原始上传图（v0.1.200 之前上传的旧记录没有原图，之前被裁掉的边缘无法恢复）
+        source_has_original_image: Boolean(String(sourceData.original_image_data || '').trim()),
         // 派生切片不复制整张原图（避免每道题都存一份 base64 把表/响应撑爆）：
         // 按 source_page_id 回读来源整卷原图，再按 crop 区域展示/OCR 裁切
         image_data: '',
@@ -2137,8 +2401,11 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
 
   const nextParentData = Object.assign({}, parentData, {
     split_done: true,
+    queue_active: false,
     question_splits: splitMeta,
-    page_assignments: plan.assignments,
+    page_assignments: plan.assignments.map(function (item) {
+      return Object.assign({}, item, { crop: splitCropOf(item.crop) })
+    }),
     child_submission_ids: childIds,
     page_count: plan.total_pages,
     orientation_report: orientationReport || parentData.orientation_report || [],
@@ -2183,22 +2450,24 @@ async function buildPaperSubmissionView(ctx, paperId, explicitParentId) {
   const submissions = await tableOf('submissions')
   const pagesTable = await tableOf('submission_pages')
 
-  const parentsRes = await db
-    .from(submissions)
-    .select('*')
-    .eq('data->>student_uid', ctx.uid)
-    .eq('data->>paper_id', info.paperId)
-    .eq('data->>submission_mode', paperSubmissionLib.PAPER_SUBMISSION_MODE)
-    .order('updated_at', { ascending: false })
-    .limit(10)
-  if (parentsRes.error) {
-    logInternalError('paper submission view parents', parentsRes.error)
-    return paperFail('PAPER_LOAD_FAILED', '读取整卷提交记录失败，请重试')
-  }
-  const parentRows = (Array.isArray(parentsRes.data) ? parentsRes.data : []).filter(function (row) {
-    const d = row && row.data && typeof row.data === 'object' ? row.data : {}
-    return d.is_deleted !== true
+  const parentAll = await queryAllRows(db, submissions, function (q) {
+    return q
+      .eq('data->>student_uid', ctx.uid)
+      .eq('data->>paper_id', info.paperId)
+      .eq('data->>submission_mode', paperSubmissionLib.PAPER_SUBMISSION_MODE)
   })
+  const parentRows = parentAll
+    .filter(function (row) {
+      const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+      return d.is_deleted !== true
+    })
+    .sort(function (a, b) {
+      const ta = String(a.updated_at || '')
+      const tb = String(b.updated_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(a.id || '').localeCompare(String(b.id || ''))
+    })
+    .slice(0, 10)
   let parentRow = null
   if (explicitParentId) {
     parentRow = parentRows.find(function (row) { return row.id === String(explicitParentId) }) || null
@@ -2226,12 +2495,10 @@ async function buildPaperSubmissionView(ctx, paperId, explicitParentId) {
     parent = Object.assign(projectRow(parentRow), { is_paper: true })
     parentPages = (await loadPaperSourcePages(db, pagesTable, parentRow.id)).map(pageForView)
 
-    const childRes = await db
-      .from(submissions)
-      .select('*')
-      .eq('data->>paper_submission_id', parentRow.id)
-      .limit(100)
-    const childRows = (Array.isArray(childRes.data) ? childRes.data : []).filter(function (row) {
+    const childAll = await queryAllRows(db, submissions, function (q) {
+      return q.eq('data->>paper_submission_id', parentRow.id)
+    })
+    const childRows = childAll.filter(function (row) {
       const d = row && row.data && typeof row.data === 'object' ? row.data : {}
       return d.is_deleted !== true && paperSubmissionLib.isPaperChildData(d)
     })
@@ -2308,6 +2575,26 @@ async function buildPaperSubmissionView(ctx, paperId, explicitParentId) {
     })
   }
 
+  // 学员端提交记录：该试卷全部未删除的整卷提交（含历史已提交/已终审记录），供「提交记录」列表展示与删除
+  const records = parentRows.map(function (row) {
+    const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+    const recordState = String(d.state || 'draft')
+    return {
+      submission_id: row.id,
+      state: recordState,
+      created_at: row.created_at || d.created_at || '',
+      submitted_at: String(d.submitted_at || ''),
+      updated_at: row.updated_at || '',
+      page_count: Number(d.page_count) || 0,
+      question_count: Array.isArray(d.child_submission_ids) ? d.child_submission_ids.length : 0,
+      final_score: d.final_score !== undefined && d.final_score !== null ? d.final_score : null,
+      final_max_score: d.final_max_score !== undefined && d.final_max_score !== null ? d.final_max_score : null,
+      has_auto_processing: Boolean(d.auto_processing && typeof d.auto_processing === 'object'),
+      // 学员端不展示后台处理状态/失败原因（后台失败只通知管理员与老师）
+      can_delete: STUDENT_REMOVABLE_STATES.indexOf(recordState) !== -1
+    }
+  })
+
   return {
     ok: true,
     db: db,
@@ -2341,6 +2628,7 @@ async function buildPaperSubmissionView(ctx, paperId, explicitParentId) {
       const d = row.data && typeof row.data === 'object' ? row.data : {}
       return { question_id: row.id, question_no: String(d.question_no || ''), title: String(d.title || '') }
     }),
+    records: records,
     parent: parent,
     parent_pages: parentPages,
     page_assignments: pageAssignments,
@@ -2462,6 +2750,25 @@ async function actionPaperSubmissionCreate(payload) {
   }))
 }
 
+/**
+ * 学员整卷图片提交前质量检查（清晰度/曝光/分辨率/空白）。
+ * 不通过时返回明确错误码与原因，前端提示「第 N 页：原因」让学员重拍；通过才继续写库/入队。
+ */
+async function actionPaperSubmissionCheckImage(payload) {
+  const ctx = await requireStudent(payload)
+  if (!ctx || !ctx.uid) return fail('UNAUTHORIZED', '请先登录学员账号')
+  const parsed = parseImageDataUrl(payload.image_data)
+  if (!parsed.ok) return fail(parsed.code, parsed.message)
+  const quality = paperQualityLib.analyzeImageQuality(parsed.dataUrl)
+  if (!quality.passed) {
+    return fail(quality.code || 'IMAGE_QUALITY_REJECTED', quality.message || '图片质量不符合识别要求，请重拍', {
+      metrics: quality.metrics,
+      reasons: quality.reasons || []
+    })
+  }
+  return ok({ passed: true, metrics: quality.metrics, reasons: [] })
+}
+
 /** 上传一页到整卷提交草稿（上传时还未切分到具体题目，切分时再落到各子提交） */
 async function actionPaperSubmissionPageAdd(payload) {
   const ctx = await requireStudent(payload)
@@ -2473,6 +2780,15 @@ async function actionPaperSubmissionPageAdd(payload) {
   }
   const parsedImage = parseImageDataUrl(payload.image_data)
   if (!parsedImage.ok) return fail(parsedImage.code, parsedImage.message)
+
+  // 提交前质量检查：分辨率/曝光/空白/清晰度不达标的图片不写入数据库，直接返回失败原因
+  const pageQuality = paperQualityLib.analyzeImageQuality(parsedImage.dataUrl)
+  if (!pageQuality.passed) {
+    return fail(pageQuality.code || 'IMAGE_QUALITY_REJECTED', pageQuality.message || '图片质量不符合识别要求，请重拍', {
+      metrics: pageQuality.metrics,
+      reasons: pageQuality.reasons || []
+    })
+  }
 
   const { db } = await getDb()
   const submissions = await tableOf('submissions')
@@ -2559,6 +2875,11 @@ async function actionPaperSubmissionPageAdd(payload) {
     size: parsedImage.bytes,
     name: rawName,
     image_data: parsedImage.dataUrl,
+    // 保留学员上传的原图（后续转正/去边/重新切分都从这里重新派生，避免反复处理损坏原图与边框）
+    original_image_data: parsedImage.dataUrl,
+    original_width: width,
+    original_height: height,
+    original_size: parsedImage.bytes,
     ocr_text: '',
     page_role: paperSubmissionLib.PAPER_PAGE_ROLE_SOURCE,
     source: 'student_paper_photo',
@@ -2630,7 +2951,7 @@ async function actionPaperSubmissionPageAdd(payload) {
 }
 
 /**
- * 修改整卷原图（旋转矫正 / 裁剪去水印）：只允许在整卷草稿、本人来源页上更新图片。
+ * 修改整卷原图（旋转矫正 / 裁剪）：只允许在整卷草稿、本人来源页上更新图片。
  * 图片变化后旧的按题切分失效（草稿子提交作废），需重新保存切分。
  */
 async function actionPaperSubmissionPageUpdate(payload) {
@@ -2684,6 +3005,10 @@ async function actionPaperSubmissionPageUpdate(payload) {
     .update({
       data: Object.assign({}, pageData, {
         image_data: parsedImage.dataUrl,
+        original_image_data: parsedImage.dataUrl,
+        original_width: width || pageData.width || 0,
+        original_height: height || pageData.height || 0,
+        original_size: parsedImage.bytes,
         mime: parsedImage.mime,
         width: width || pageData.width || 0,
         height: height || pageData.height || 0,
@@ -2851,6 +3176,137 @@ async function actionPaperSubmissionPageRemove(payload) {
   })
 }
 
+/** 学员可删除的整卷提交状态：尚未进入终审/报告阶段前可自行删除（软删除，保留审计事件） */
+const STUDENT_REMOVABLE_STATES = Object.freeze([
+  'draft',
+  'queued_initial',
+  'initial_done',
+  'manual_pending',
+  'pending_review'
+])
+
+/**
+ * 学员删除自己的整卷提交记录：父提交、逐题切分子提交与其图片页一并软删除。
+ * 已终审/报告阶段不允许删除（保留成绩与报告可追溯性）；保留提交事件审计。
+ */
+async function actionPaperSubmissionRemove(payload) {
+  const ctx = await requireStudent(payload)
+  const submissionId = String(payload.paper_submission_id || payload.submission_id || '').trim()
+  if (!submissionId) return fail('BAD_ARGUMENT', '缺少 paper_submission_id')
+
+  const { db } = await getDb()
+  const submissions = await tableOf('submissions')
+  const pagesTable = await tableOf('submission_pages')
+  const events = await tableOf('submission_events')
+
+  const found = await db.from(submissions).select('*').eq('id', submissionId).limit(1)
+  const rows = Array.isArray(found.data) ? found.data : []
+  if (!rows.length) return fail('SUBMISSION_NOT_FOUND', '整卷提交不存在', { submission_id: submissionId })
+  const row = rows[0]
+  const data = row.data && typeof row.data === 'object' ? row.data : {}
+  if (String(data.student_uid || '') !== ctx.uid) {
+    return fail('FORBIDDEN', '无权删除该提交', { submission_id: submissionId })
+  }
+  if (data.is_deleted === true) return ok({ submission_id: submissionId, deleted: true, already: true })
+  if (!paperSubmissionLib.isPaperSubmissionData(data)) {
+    return fail('NOT_PAPER_SUBMISSION', '该记录不是整卷提交', { submission_id: submissionId })
+  }
+  const state = String(data.state || 'draft')
+  if (STUDENT_REMOVABLE_STATES.indexOf(state) === -1) {
+    return fail('SUBMISSION_LOCKED', '该提交已进入终审或报告阶段，不能删除', {
+      submission_id: submissionId,
+      state: state
+    })
+  }
+
+  const at = new Date().toISOString()
+  const removedChildren = []
+  const childAll = await queryAllRows(db, submissions, function (q) {
+    return q.eq('data->>paper_submission_id', submissionId)
+  })
+  const childRows = childAll.filter(function (childRow) {
+    const cd = childRow && childRow.data && typeof childRow.data === 'object' ? childRow.data : {}
+    return cd.is_deleted !== true
+  })
+  const childIds = childRows.map(function (childRow) { return String(childRow.id || '') }).filter(Boolean)
+  for (const childRow of childRows) {
+    const cd = childRow.data && typeof childRow.data === 'object' ? childRow.data : {}
+    const updatedChild = await db
+      .from(submissions)
+      .update({
+        data: Object.assign({}, cd, { is_deleted: true, deleted_at: at, deleted_by: ctx.uid }),
+        updated_at: at
+      })
+      .eq('id', childRow.id)
+    if (updatedChild.error) {
+      logInternalError('paper submission remove child', updatedChild.error)
+      return fail('PAPER_REMOVE_FAILED', '删除整卷提交记录失败，请重试', { submission_id: submissionId })
+    }
+    removedChildren.push(String(childRow.id))
+  }
+
+  // 软删除父提交下的整卷原图页 + 各子提交下的切分派生页
+  const pageTargets = [submissionId].concat(childIds)
+  let removedPages = 0
+  for (const targetSubId of pageTargets) {
+    const pageRows = await loadPagesOfSubmission(db, pagesTable, targetSubId)
+    for (const pageRow of pageRows) {
+      const pd = pageRow && pageRow.data && typeof pageRow.data === 'object' ? pageRow.data : {}
+      const updatedPage = await db
+        .from(pagesTable)
+        .update({
+          data: Object.assign({}, pd, { is_deleted: true, deleted_at: at, deleted_by: ctx.uid }),
+          updated_at: at
+        })
+        .eq('id', pageRow.id)
+      if (updatedPage.error) {
+        logInternalError('paper submission remove page', updatedPage.error)
+        return fail('PAPER_REMOVE_FAILED', '删除整卷提交图片失败，请重试', { submission_id: submissionId })
+      }
+      removedPages += 1
+    }
+  }
+
+  const updatedParent = await db
+    .from(submissions)
+    .update({
+      data: Object.assign({}, data, { is_deleted: true, deleted_at: at, deleted_by: ctx.uid }),
+      updated_at: at
+    })
+    .eq('id', submissionId)
+  if (updatedParent.error) {
+    logInternalError('paper submission remove parent', updatedParent.error)
+    return fail('PAPER_REMOVE_FAILED', '删除整卷提交记录失败，请重试', { submission_id: submissionId })
+  }
+
+  await insertEventBestEffort(db, events, {
+    id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
+    owner_id: ctx.uid,
+    data: {
+      submission_id: submissionId,
+      paper_id: String(data.paper_id || ''),
+      type: 'removed',
+      from: state,
+      to: 'removed',
+      submission_mode: paperSubmissionLib.PAPER_SUBMISSION_MODE,
+      actor_uid: ctx.uid,
+      actor_name: ctx.name,
+      actor_source: 'student_http',
+      reason: '学员删除整卷提交记录：' + removedChildren.length + ' 题切片 / ' + removedPages + ' 页图片',
+      created_at: at
+    },
+    created_at: at,
+    updated_at: at
+  })
+
+  return ok({
+    submission_id: submissionId,
+    deleted: true,
+    removed_children: removedChildren.length,
+    removed_pages: removedPages
+  })
+}
+
 /**
  * 按题目切分整卷图片：整卷原件页保留在父提交下，按归属为各题生成切分页（一图多题时
  * 同一原图可派生到多题；多图一题时按原图上传顺序重排，可带按题裁切区域）。
@@ -2939,7 +3395,7 @@ async function actionPaperSubmissionSplit(payload) {
   }))
 }
 
-/** 学员提交整卷：父提交与全部逐题子提交一起进入待初批（老师按整卷批阅） */
+/** 学员提交整卷：先把图片提交入库（草稿→待初批），成功即返回；方向判断/识别/切图由后台处理 */
 async function actionPaperSubmissionSubmit(payload) {
   const ctx = await requireStudent(payload)
   const parentId = String(payload.paper_submission_id || '').trim()
@@ -2954,265 +3410,73 @@ async function actionPaperSubmissionSubmit(payload) {
   const rows = Array.isArray(found.data) ? found.data : []
   if (!rows.length) return fail('SUBMISSION_NOT_FOUND', '整卷提交不存在', { submission_id: parentId })
   const parentRow = rows[0]
-  let parentData = parentRow.data && typeof parentRow.data === 'object' ? parentRow.data : {}
+  const parentData = parentRow.data && typeof parentRow.data === 'object' ? parentRow.data : {}
   if (String(parentData.student_uid || '') !== ctx.uid) {
     return fail('FORBIDDEN', '无权操作该整卷提交', { submission_id: parentId })
   }
   if (!paperSubmissionLib.isPaperSubmissionData(parentData)) {
     return fail('NOT_PAPER_SUBMISSION', '该提交不是整卷提交', { submission_id: parentId })
   }
-  if (String(parentData.state || '') !== 'draft') {
+  if (parentData.is_deleted === true) {
+    return fail('SUBMISSION_NOT_FOUND', '整卷提交记录不存在', { submission_id: parentId })
+  }
+  const parentState = String(parentData.state || '')
+  if (parentState === 'queued_initial') {
+    // 幂等：已提交过直接返回，不重复写库
+    const auto = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+    return ok({
+      submission_id: parentId,
+      paper_id: String(parentData.paper_id || ''),
+      state: parentState,
+      submitted_at: String(parentData.submitted_at || ''),
+      processing: String(auto.status || 'queued'),
+      page_count: Number(parentData.page_count) || 0,
+      already: true
+    })
+  }
+  if (parentState !== 'draft') {
     return fail('ILLEGAL_TRANSITION', '整卷提交已提交过，不能重复提交', {
       submission_id: parentId,
-      state: parentData.state || ''
+      state: parentState
     })
   }
-
-  async function reloadChildren() {
-    const childRes = await db
-      .from(submissions)
-      .select('*')
-      .eq('data->>paper_submission_id', parentId)
-      .limit(100)
-    return (Array.isArray(childRes.data) ? childRes.data : []).filter(function (row) {
-      const d = row && row.data && typeof row.data === 'object' ? row.data : {}
-      return d.is_deleted !== true && paperSubmissionLib.isPaperChildData(d)
-    })
+  const pages = await loadPaperSourcePages(db, pagesTable, parentId)
+  if (!pages.length) {
+    return fail('NO_PAGES', '还没有可提交的作答图片，请先上传整卷图片', { submission_id: parentId })
   }
-
-  let children = await reloadChildren()
-  let autoReport = parentData.auto_processing && typeof parentData.auto_processing === 'object'
-    ? parentData.auto_processing
-    : null
-
-  if (!parentData.split_done || !children.length) {
-    // 学员只需上传并提交：系统在提交时自动判断方向/转正、识别每页所属题目（一图多题/多图一题），
-    // 按题生成切分子提交后再统一进入待初批。
-    const paperId = String(parentData.paper_id || '').trim()
-    const autoInfo = await loadPaperContextForStudent(ctx, paperId)
-    if (!autoInfo.ok) return failPaperContext(autoInfo)
-    const autoPages = await loadPaperSourcePages(db, pagesTable, parentId)
-    if (!autoPages.length) {
-      return fail('NO_PAGES', '还没有可处理的作答图片，请先上传整卷图片再提交', { submission_id: parentId })
-    }
-    // 提交接口绝不再发起视觉模型网络请求（视觉识别由前端逐页调用 paper.submission.autoPage 完成并落库），
-    // 未预处理/模型失败的页在这里用本地尺寸兜底 + 按页序统一分配，保证提交快速、不触发网关超时。
-    const autoAnalyzed = await autoAnalyzePaperPages(db, pagesTable, events, ctx, autoInfo, autoPages, { allowVision: false })
-    if (!autoAnalyzed.ok) {
-      return fail(autoAnalyzed.code || 'AUTO_ANALYZE_FAILED', autoAnalyzed.message || '整卷图片自动处理失败', autoAnalyzed.detail || undefined)
-    }
-    // 以各页已固化的视觉识别结果（auto_question_map）为输入，按全部原图统一做题目归属：
-    // 视觉识别成功的页沿用其结果；缺失页/兜底页按页序自动补齐，保证每题有页、每页至少 1 题。
-    const storedModelResults = {}
-    autoAnalyzed.pages.forEach(function (page) {
-      const pd = paperPageDataOf(page)
-      const pid = String(page.id || page.page_id || '')
-      if (!pid) return
-      if (pd.auto_assign_source === 'vision' && Array.isArray(pd.auto_question_map)) {
-        storedModelResults[pid] = {
-          rotate: 0,
-          confidence: Number(pd.orientation_confidence) || 0.9,
-          items: pd.auto_question_map.map(function (item) {
-            return {
-              label: String((item && item.question_id) || ''),
-              crop: item && item.crop ? item.crop : null
-            }
-          })
-        }
-      } else {
-        storedModelResults[pid] = { rotate: 0, confidence: 0, items: [] }
-      }
-    })
-    const collective = paperAutoAssignLib.planAutoAssignments({
-      pages: autoAnalyzed.pages.map(function (page) { return { id: page.id || page.page_id || '' } }),
-      questions: publishedQuestionsOf(autoInfo),
-      modelResults: storedModelResults
-    })
-    const autoAssignments = collective.assignments
-    const reportByPage = {}
-    collective.pageReports.forEach(function (item) {
-      reportByPage[item.page_id] = item
-    })
-    const autoPlan = paperSubmissionLib.planPageSplits({
-      pages: autoAnalyzed.pages,
-      splits: autoAssignments,
-      question_ids: autoInfo.publishedIds
-    })
-    if (!autoPlan.ok) return fail(autoPlan.code, autoPlan.message, autoPlan.detail)
-    const orientationReport = autoAnalyzed.report.map(function (item) {
-      const planReport = reportByPage[item.page_id] || { source: 'fallback_pages', uncertain: true, question_ids: [] }
-      return {
-        page_id: item.page_id,
-        page_no: item.page_no,
-        rotate: item.rotate,
-        source: planReport.source === 'vision' ? 'vision' : 'fallback_pages',
-        confidence: item.confidence,
-        uncertain: Boolean(planReport.uncertain),
-        question_ids: Array.isArray(planReport.question_ids) ? planReport.question_ids : []
-      }
-    })
-    const applied = await applyPaperSplit(
-      db,
-      submissions,
-      pagesTable,
-      events,
-      ctx,
-      parentRow,
-      parentData,
-      autoInfo,
-      autoPlan,
-      orientationReport
-    )
-    if (!applied.ok) return fail(applied.code || 'PAPER_SPLIT_FAILED', applied.message || '整卷自动切分失败', applied.detail || undefined)
-    // 回读父提交与逐题子提交（applyPaperSplit 已写入 split_done / child_submission_ids 等）
-    const refreshedParent = await db.from(submissions).select('*').eq('id', parentId).limit(1)
-    const refreshedRow = Array.isArray(refreshedParent.data) && refreshedParent.data.length ? refreshedParent.data[0] : parentRow
-    parentData = refreshedRow.data && typeof refreshedRow.data === 'object' ? refreshedRow.data : parentData
-    children = await reloadChildren()
-    autoReport = {
-      rotated_count: autoAnalyzed.rotatedCount,
-      uncertain_pages: collective.uncertainCount,
-      fallback_pages: collective.fallbackPages,
-      uncovered_question_ids: collective.uncoveredQuestionIds,
-      vision_used: orientationReport.some(function (item) { return item.source === 'vision' }),
-      question_count: applied.splitMeta.length,
-      page_count: autoPlan.total_pages,
-      slice_count: autoPlan.total_assignments,
-      pages: orientationReport
-    }
-    const patchedParent = await db
-      .from(submissions)
-      .update({
-        data: Object.assign({}, parentData, { auto_processing: autoReport }),
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', parentId)
-    if (!patchedParent.error) {
-      parentData = Object.assign({}, parentData, { auto_processing: autoReport })
-    }
-  }
-
-  if (!parentData.split_done || !children.length) {
-    return fail('PAPER_SPLIT_REQUIRED', '整卷图片自动识别未生成可提交的逐题记录，请稍后重试', {
-      submission_id: parentId
-    })
-  }
-
-  // 核验：整卷原图已经过方向检测（切分时自动转正），每张原图至少归属一道题、每道题子提交都有切分页
-  const sourcePages = await loadPaperSourcePages(db, pagesTable, parentId)
-  const orientationPending = sourcePages.filter(function (page) {
-    return page && page.orientation_checked !== true
-  })
-  if (orientationPending.length) {
-    return fail('PAPER_ORIENTATION_PENDING', '整卷图片尚未完成自动方向检测与转正，请重试提交', {
-      submission_id: parentId,
-      pending_page_ids: orientationPending.map(function (page) { return page.id || page.page_id || '' })
-    })
-  }
-  const storedAssignments = Array.isArray(parentData.page_assignments) ? parentData.page_assignments : []
-  if (sourcePages.length) {
-    const unsplit = sourcePages.filter(function (page) {
-      return !storedAssignments.some(function (a) {
-        return String((a && a.page_id) || '') === String(page.id || '')
-      })
-    })
-    if (unsplit.length) {
-      return fail('PAPER_SPLIT_INCOMPLETE', '还有整卷图片没有归属题目，请重试提交', {
+  // 提交前再次校验每页质量：不合格的图片不允许进入后台识别队列
+  for (let qi = 0; qi < pages.length; qi += 1) {
+    const qpd = paperPageDataOf(pages[qi])
+    const qCheck = paperQualityLib.analyzeImageQuality(String(qpd.image_data || ''))
+    if (!qCheck.passed) {
+      const qNo = Number(qpd.page_no) || qi + 1
+      return fail(qCheck.code || 'IMAGE_QUALITY_REJECTED', '第 ' + qNo + ' 页：' + (qCheck.message || '图片质量不符合识别要求，请重拍'), {
         submission_id: parentId,
-        total_pages: sourcePages.length,
-        unsplit_pages: unsplit.length
+        page_no: qNo,
+        metrics: qCheck.metrics,
+        reasons: qCheck.reasons || []
       })
     }
   }
-  let totalSlices = 0
-  for (const child of children) {
-    const cd = child.data && typeof child.data === 'object' ? child.data : {}
-    const qid = String(cd.question_id || '')
-    if (!cd.assignment_id || !qid) {
-      return fail('PAPER_SPLIT_INCOMPLETE', '存在未绑定题目或发布记录的切分，请重试提交', {
-        submission_id: parentId,
-        child_submission_id: child.id
-      })
-    }
-    const childPages = await db
-      .from(pagesTable)
-      .select('id')
-      .eq('data->>submission_id', child.id)
-      .limit(MAX_SUBMISSION_PAGES + 1)
-    if (!Array.isArray(childPages.data) || !childPages.data.length) {
-      return fail('PAPER_SPLIT_INCOMPLETE', '有一道题没有作答图片，请重试提交', {
-        submission_id: parentId,
-        child_submission_id: child.id,
-        question_id: qid
-      })
-    }
-    if (childPages.data.length > MAX_SUBMISSION_PAGES) {
-      return fail('PAPER_SPLIT_INCOMPLETE', '有一道题被分到了超过 ' + MAX_SUBMISSION_PAGES + ' 页图片，请减少该题图片后重试提交', {
-        submission_id: parentId,
-        child_submission_id: child.id,
-        question_id: qid,
-        max_pages: MAX_SUBMISSION_PAGES
-      })
-    }
-    totalSlices += childPages.data.length
-  }
-  const totalPageCount = sourcePages.length || totalSlices
 
   const at = new Date().toISOString()
-  const childIds = []
-  for (const child of children) {
-    const cd = child.data && typeof child.data === 'object' ? child.data : {}
-    const nextChildData = Object.assign({}, cd, {
-      state: 'queued_initial',
-      submitted_at: at,
-      queued_initial_at: at,
-      state_updated_by: ctx.uid,
-      state_updated_at: at,
-      revision: (Number(cd.revision) || 1) + 1
-    })
-    const updatedChild = await db
-      .from(submissions)
-      .update({ data: nextChildData, updated_at: at })
-      .eq('id', child.id)
-    if (updatedChild.error) {
-      logInternalError('paper submit update child', updatedChild.error)
-      return fail('PAPER_SUBMIT_FAILED', '提交逐题子记录失败，请重试', {
-        submission_id: parentId,
-        child_submission_id: child.id
-      })
-    }
-    childIds.push(child.id)
-    await insertEventBestEffort(db, events, {
-      id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
-      owner_id: ctx.uid,
-      data: {
-        submission_id: child.id,
-        paper_submission_id: parentId,
-        question_id: String(cd.question_id || ''),
-        type: 'transition',
-        from: 'draft',
-        to: 'queued_initial',
-        actor_uid: ctx.uid,
-        actor_name: ctx.name,
-        actor_source: 'student_http',
-        reason: String(payload.reason || '学员提交整卷作答（系统已自动识别并切分），等待老师逐题 OCR / 批阅'),
-        created_at: at
-      },
-      created_at: at,
-      updated_at: at
-    })
-  }
-
   const nextParentData = Object.assign({}, parentData, {
     state: 'queued_initial',
+    queue_active: true,
     submitted_at: at,
     queued_initial_at: at,
     state_updated_by: ctx.uid,
     state_updated_at: at,
-    child_submission_ids: childIds,
-    page_count: totalPageCount,
-    slice_count: totalSlices,
-    auto_processing: autoReport,
+    page_count: pages.length,
+    auto_processing: {
+      status: 'queued',
+      queued_at: at,
+      updated_at: at,
+      total_pages: pages.length,
+      done_pages: 0,
+      attempts: 0,
+      note: '已进入后台处理队列：等待逐页方向判断/转正、去边、识别题目并按题切分'
+    },
     revision: (Number(parentData.revision) || 1) + 1
   })
   const updatedParent = await db
@@ -3235,24 +3499,262 @@ async function actionPaperSubmissionSubmit(payload) {
       actor_uid: ctx.uid,
       actor_name: ctx.name,
       actor_source: 'student_http',
-      reason: String(payload.reason || '学员提交整卷作答：系统自动识别并切分 ' + childIds.length + ' 题 / ' + totalPageCount + ' 页原图 / ' + totalSlices + ' 份切片，等待老师按整卷批阅'),
+      reason: String(payload.reason || '学员提交整卷：图片已保存入库，后台自动处理（方向判断/转正、去边、识别题目并按题切分）'),
       created_at: at
     },
     created_at: at,
     updated_at: at
   })
 
+  // 写库成功：提交完成，后台队列异步处理（不阻塞本次响应，学员无需等待或停留）
+  triggerPaperQueueWorker()
+
   return ok({
     submission_id: parentId,
     paper_id: String(parentData.paper_id || ''),
     state: 'queued_initial',
     submitted_at: at,
-    question_count: childIds.length,
-    page_count: totalPageCount,
-    slice_count: totalSlices,
-    child_submission_ids: childIds,
+    processing: 'queued',
+    page_count: pages.length,
+    already: false
+  })
+}
+
+/**
+ * 后台处理收尾：页面方向/题目归属全部完成后，按存储的 auto_question_map 生成逐题子提交与切片，
+ * 子提交直接进入待初批（queued_initial）。学员提交成功后由后台逐页处理并调用；可重试（幂等）。
+ */
+async function actionPaperSubmissionFinalize(payload) {
+  const ctx = await requireStudent(payload)
+  const parentId = String(payload.paper_submission_id || '').trim()
+  if (!parentId) return fail('BAD_ARGUMENT', '缺少 paper_submission_id')
+
+  const { db } = await getDb()
+  const submissions = await tableOf('submissions')
+  const pagesTable = await tableOf('submission_pages')
+  const events = await tableOf('submission_events')
+
+  const found = await db.from(submissions).select('*').eq('id', parentId).limit(1)
+  const rows = Array.isArray(found.data) ? found.data : []
+  if (!rows.length) return fail('SUBMISSION_NOT_FOUND', '整卷提交不存在', { submission_id: parentId })
+  const parentRow = rows[0]
+  const parentData = parentRow.data && typeof parentRow.data === 'object' ? parentRow.data : {}
+  if (String(parentData.student_uid || '') !== ctx.uid) {
+    return fail('FORBIDDEN', '无权操作该整卷提交', { submission_id: parentId })
+  }
+  if (!paperSubmissionLib.isPaperSubmissionData(parentData) || parentData.is_deleted === true) {
+    return fail('NOT_PAPER_SUBMISSION', '该提交不是整卷提交', { submission_id: parentId })
+  }
+  const parentState = String(parentData.state || '')
+  if (parentState === 'draft') {
+    return fail('SUBMISSION_NOT_SUBMITTED', '整卷尚未提交，不能进行后台切分', { submission_id: parentId })
+  }
+  if (parentData.split_done === true) {
+    const doneChildIds = Array.isArray(parentData.child_submission_ids) ? parentData.child_submission_ids : []
+    return ok({
+      submission_id: parentId,
+      done: true,
+      already: true,
+      state: parentState,
+      question_count: doneChildIds.length,
+      page_count: Number(parentData.page_count) || 0,
+      slice_count: Number(parentData.slice_count) || 0,
+      child_submission_ids: doneChildIds
+    })
+  }
+  const paperId = String(parentData.paper_id || '').trim()
+  const info = await loadPaperContextForStudent(ctx, paperId)
+  if (!info.ok) return failPaperContext(info)
+  const pages = await loadPaperSourcePages(db, pagesTable, parentId)
+  if (!pages.length) return fail('NO_PAGES', '还没有可处理的作答图片', { submission_id: parentId })
+
+  const storedModelResults = {}
+  const pendingPageIds = []
+  pages.forEach(function (page) {
+    const pd = paperPageDataOf(page)
+    const pid = String(page.id || page.page_id || '')
+    if (!pid) return
+    const ready =
+      pd.orientation_checked === true &&
+      pd.auto_assign_checked === true &&
+      pd.auto_assign_source === 'vision' &&
+      Array.isArray(pd.auto_question_map) &&
+      pd.auto_question_map.length > 0
+    if (!ready) {
+      pendingPageIds.push(pid)
+      return
+    }
+    storedModelResults[pid] = {
+      rotate: 0,
+      confidence: Number(pd.orientation_confidence) || 0.9,
+      items: pd.auto_question_map.map(function (item) {
+        return { label: String((item && item.question_id) || ''), crop: item && item.crop ? item.crop : null }
+      })
+    }
+  })
+  if (pendingPageIds.length) {
+    return fail('AUTO_ANALYZE_NOT_READY', '还有 ' + pendingPageIds.length + ' 页作答图片未完成后台识别，请稍后重试', {
+      submission_id: parentId,
+      pending_pages: pendingPageIds
+    })
+  }
+
+  const collective = paperAutoAssignLib.planAutoAssignments({
+    pages: pages.map(function (page) { return { id: page.id || page.page_id || '' } }),
+    questions: publishedQuestionsOf(info),
+    modelResults: storedModelResults
+  })
+  if (collective.missingPages > 0) {
+    return fail('AUTO_ASSIGN_INCOMPLETE', '有 ' + collective.missingPages + ' 页作答图片未识别出所属题目，请在提交记录中重试后台处理', {
+      submission_id: parentId,
+      missing_pages: collective.pageReports.filter(function (item) { return item.source !== 'vision' }).map(function (item) { return item.page_id })
+    })
+  }
+  if (collective.uncoveredQuestionIds.length > 0) {
+    return fail('AUTO_ASSIGN_INCOMPLETE', '视觉模型未识别到部分题目的作答区域（' + collective.uncoveredQuestionIds.length + ' 题），请在提交记录中重试后台处理', {
+      submission_id: parentId,
+      uncovered_question_ids: collective.uncoveredQuestionIds
+    })
+  }
+  const autoPlan = paperSubmissionLib.planPageSplits({
+    pages: pages,
+    splits: collective.assignments,
+    question_ids: info.publishedIds
+  })
+  if (!autoPlan.ok) return fail(autoPlan.code, autoPlan.message, autoPlan.detail)
+
+  const reportByPage = {}
+  collective.pageReports.forEach(function (item) {
+    reportByPage[item.page_id] = item
+  })
+  const orientationReport = pages.map(function (page, index) {
+    const pd = paperPageDataOf(page)
+    const pid = String(page.id || page.page_id || '')
+    const planReport = reportByPage[pid] || { source: 'missing', uncertain: true, question_ids: [] }
+    return {
+      page_id: pid,
+      page_no: Number(pd.page_no) || index + 1,
+      rotate: Number(pd.auto_rotate) || 0,
+      source: planReport.source === 'vision' ? 'vision' : 'missing',
+      confidence: Number(pd.orientation_confidence) || 0,
+      uncertain: Boolean(planReport.uncertain),
+      question_ids: Array.isArray(planReport.question_ids) ? planReport.question_ids : []
+    }
+  })
+
+  const applied = await applyPaperSplit(
+    db,
+    submissions,
+    pagesTable,
+    events,
+    ctx,
+    parentRow,
+    parentData,
+    info,
+    autoPlan,
+    orientationReport,
+    { childState: 'queued_initial', at: new Date().toISOString() }
+  )
+  if (!applied.ok) {
+    return fail(applied.code || 'PAPER_SPLIT_FAILED', applied.message || '后台切分失败', applied.detail || undefined)
+  }
+  const refreshed = await db.from(submissions).select('*').eq('id', parentId).limit(1)
+  const freshRow = Array.isArray(refreshed.data) && refreshed.data.length ? refreshed.data[0] : parentRow
+  const freshData = freshRow && freshRow.data && typeof freshRow.data === 'object' ? freshRow.data : parentData
+  const finishedAt = new Date().toISOString()
+  const prevAuto = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+  const autoReport = {
+    status: 'done',
+    started_at: String(prevAuto.started_at || finishedAt),
+    updated_at: finishedAt,
+    finished_at: finishedAt,
+    total_pages: autoPlan.total_pages,
+    done_pages: pages.length,
+    rotated_count: orientationReport.filter(function (item) { return item.rotate !== 0 }).length,
+    uncertain_pages: 0,
+    fallback_pages: 0,
+    uncovered_question_ids: collective.uncoveredQuestionIds,
+    vision_used: true,
+    question_count: applied.splitMeta.length,
+    page_count: autoPlan.total_pages,
+    slice_count: autoPlan.total_assignments,
+    pages: orientationReport
+  }
+  await db
+    .from(submissions)
+    .update({ data: Object.assign({}, freshData, { auto_processing: autoReport }), updated_at: finishedAt })
+    .eq('id', parentId)
+
+  return ok({
+    submission_id: parentId,
+    done: true,
+    already: false,
+    state: String(freshData.state || 'queued_initial'),
+    question_count: applied.splitMeta.length,
+    page_count: autoPlan.total_pages,
+    slice_count: autoPlan.total_assignments,
+    child_submission_ids: applied.childIds,
     auto_processing: autoReport
   })
+}
+
+/** 记录后台处理失败原因（学员端后台流程捕获到错误时调用；不改变提交状态，记录仍保留可重试） */
+async function actionPaperSubmissionProcessError(payload) {
+  const ctx = await requireStudent(payload)
+  const parentId = String(payload.paper_submission_id || '').trim()
+  if (!parentId) return fail('BAD_ARGUMENT', '缺少 paper_submission_id')
+  const message = String(payload.message || '后台处理失败').slice(0, 300)
+
+  const { db } = await getDb()
+  const submissions = await tableOf('submissions')
+  const events = await tableOf('submission_events')
+  const found = await db.from(submissions).select('*').eq('id', parentId).limit(1)
+  const rows = Array.isArray(found.data) ? found.data : []
+  if (!rows.length) return fail('SUBMISSION_NOT_FOUND', '整卷提交不存在', { submission_id: parentId })
+  const parentRow = rows[0]
+  const parentData = parentRow.data && typeof parentRow.data === 'object' ? parentRow.data : {}
+  if (String(parentData.student_uid || '') !== ctx.uid) {
+    return fail('FORBIDDEN', '无权操作该整卷提交', { submission_id: parentId })
+  }
+  if (String(parentData.state || '') !== 'queued_initial' || parentData.split_done === true) {
+    return ok({ submission_id: parentId, updated: false })
+  }
+  const at = new Date().toISOString()
+  const prevAuto = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+  const nextAuto = Object.assign({}, prevAuto, { status: 'failed', updated_at: at, failed_at: at, error: message })
+  const updated = await db
+    .from(submissions)
+    .update({
+      data: Object.assign({}, parentData, {
+        auto_processing: nextAuto,
+        revision: (Number(parentData.revision) || 1) + 1
+      }),
+      updated_at: at
+    })
+    .eq('id', parentId)
+  if (updated.error) {
+    logInternalError('paper process error update', updated.error)
+    return fail('PAPER_PROCESS_FAILED', '记录后台处理状态失败', { submission_id: parentId })
+  }
+  await insertEventBestEffort(db, events, {
+    id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
+    owner_id: ctx.uid,
+    data: {
+      submission_id: parentId,
+      paper_id: String(parentData.paper_id || ''),
+      type: 'paper_process_failed',
+      from: 'queued_initial',
+      to: 'queued_initial',
+      actor_uid: ctx.uid,
+      actor_name: ctx.name,
+      actor_source: 'student_http',
+      reason: '后台处理失败：' + message,
+      created_at: at
+    },
+    created_at: at,
+    updated_at: at
+  })
+  return ok({ submission_id: parentId, updated: true, status: 'failed', error: message })
 }
 
 /**
@@ -3283,11 +3785,15 @@ async function actionPaperSubmissionAutoPage(payload) {
   if (!paperSubmissionLib.isPaperSubmissionData(parentData)) {
     return fail('NOT_PAPER_SUBMISSION', '该提交不是整卷提交', { submission_id: parentId })
   }
-  if (String(parentData.state || '') !== 'draft') {
-    return fail('SUBMISSION_NOT_DRAFT', '整卷提交已提交，不能再修改', {
+  const autoPageState = String(parentData.state || '')
+  if (autoPageState !== 'draft' && autoPageState !== 'queued_initial') {
+    return fail('SUBMISSION_NOT_DRAFT', '整卷提交已进入批阅流程，不能再修改图片', {
       submission_id: parentId,
-      state: parentData.state || ''
+      state: autoPageState
     })
+  }
+  if (parentData.split_done === true) {
+    return ok({ page_id: pageId, processed: true, rotated: 0, source: 'vision', uncertain: false, vision_used: true, remaining: 0, already: true })
   }
   const paperId = String(parentData.paper_id || '').trim()
   const info = await loadPaperContextForStudent(ctx, paperId)
@@ -3306,6 +3812,25 @@ async function actionPaperSubmissionAutoPage(payload) {
   const remaining = fresh.filter(function (page) {
     return page && (page.orientation_checked !== true || page.auto_assign_checked !== true)
   }).length
+  if (autoPageState === 'queued_initial') {
+    // 后台处理中的记录：回写进度，便于学员端提交记录展示（不改变提交状态与切分结果）
+    const at = new Date().toISOString()
+    const prevAuto = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+    await db
+      .from(submissions)
+      .update({
+        data: Object.assign({}, parentData, {
+          auto_processing: Object.assign({}, prevAuto, {
+            status: 'processing',
+            updated_at: at,
+            total_pages: fresh.length,
+            done_pages: fresh.length - remaining
+          })
+        }),
+        updated_at: at
+      })
+      .eq('id', parentId)
+  }
 
   return ok({
     page_id: pageId,
@@ -3318,15 +3843,977 @@ async function actionPaperSubmissionAutoPage(payload) {
   })
 }
 
+/* ------------------------------------------------------------------ */
+/* 整卷后台处理队列：与学员端完全解耦，提交成功即入队，服务端按队列处理    */
+/* ------------------------------------------------------------------ */
+
+/** 单页识别并发（同一份整卷内最多同时处理 2 页，每页 1 次方向 + 1 次归属视觉调用） */
+const PAPER_BG_PAGE_CONCURRENCY = 2
+/** 队列任务并发（后台队列同时最多处理 2 份整卷提交） */
+const PAPER_QUEUE_JOB_CONCURRENCY = 2
+/** 单次队列处理预算：到点停止并让出，等下一次触发续跑（HTTP 函数超时 60s，留足余量） */
+const PAPER_QUEUE_BUDGET_MS = 25000
+const PAPER_LEASE_TTL_MS = 45000
+const PAPER_MAX_ATTEMPTS = 3
+const PAPER_FAILED_RETRY_GAP_MS = 15000
+const PAPER_TRIGGER_THROTTLE_MS = 1200
+
+const paperBgState = {
+  inFlight: new Set(),
+  workerRunning: false,
+  lastTriggerAt: 0,
+  continueTimer: null
+}
+
+function paperBgCtxFromParent(parentData) {
+  const d = parentData && typeof parentData === 'object' ? parentData : {}
+  return {
+    uid: String(d.student_uid || ''),
+    name: String(d.student_name || ''),
+    studentNo: String(d.student_no || ''),
+    classId: String(d.class_id || '')
+  }
+}
+
+async function paperBgReadParent(db, submissions, parentId) {
+  const res = await db.from(submissions).select('*').eq('id', parentId).limit(1)
+  const rows = Array.isArray(res.data) ? res.data : []
+  if (!rows.length) return null
+  const row = rows[0]
+  return { row: row, data: row.data && typeof row.data === 'object' ? row.data : {} }
+}
+
+function paperBgPagePending(page) {
+  const pd = paperPageDataOf(page)
+  return !(
+    pd.orientation_checked === true &&
+    pd.auto_assign_checked === true &&
+    pd.auto_assign_source === 'vision' &&
+    Array.isArray(pd.auto_question_map) &&
+    pd.auto_question_map.length > 0
+  )
+}
+
+/**
+ * 重置「题目归属」识别结果（保留已转正/去边的图片与方向记录），
+ * 让下一次后台处理会重新调用视觉模型识别题目与裁切块。
+ * 用于：老师/管理员手动重试失败记录；以及「有题目未被识别覆盖」失败后再次尝试。
+ */
+async function paperBgResetAssignments(db, pagesTable, pages, options) {
+  const at = new Date().toISOString()
+  const opts = options && typeof options === 'object' ? options : {}
+  const resetOrientation = opts.resetOrientation === true
+  for (let i = 0; i < pages.length; i += 1) {
+    const page = pages[i]
+    const pageId = String((page && (page.id || page.page_id)) || '')
+    if (!pageId) continue
+    const pd = paperPageDataOf(page)
+    const hasWork =
+      pd.orientation_checked === true ||
+      pd.auto_assign_checked === true ||
+      (Array.isArray(pd.auto_question_map) && pd.auto_question_map.length > 0)
+    if (!hasWork) continue
+    const nextFields = {
+      auto_assign_checked: false,
+      auto_assign_checked_at: null,
+      auto_assign_source: '',
+      auto_assign_uncertain: false,
+      auto_assign_verified: false,
+      auto_assign_verified_at: null,
+      auto_question_map: []
+    }
+    // 手动重试允许重新判断方向（旧版可能把倒置图片误判成 0 或已转错）；
+    // 图片本身保留（已是上一次处理后的图），重新判方向时只旋转不再裁边，避免越裁越狠。
+    if (resetOrientation) {
+      nextFields.orientation_checked = false
+      nextFields.orientation_source = ''
+      nextFields.orientation_confidence = 0
+      nextFields.orientation_uncertain = false
+      nextFields.orientation_checked_at = null
+      nextFields.auto_rotate = 0
+      nextFields.orientation_note = ''
+    }
+    const nextData = Object.assign({}, pd, nextFields)
+    try {
+      await db.from(pagesTable).update({ data: nextData, updated_at: at }).eq('id', pageId)
+    } catch (error) {
+      logInternalError('paper background reset page assignments', error)
+    }
+  }
+}
+
+/**
+ * 未覆盖题目的补救识别：只把尚未被任何页覆盖的题目交给视觉模型，在每页上重新找这些题的作答块，
+ * 把新找到的切片合并回页面 auto_question_map（仅新增，不删除已识别块）。
+ * 用于模型第一轮遗漏部分题目时的自动补救，避免整卷直接失败。
+ */
+/**
+ * 未覆盖题目的补救：用「完整题目清单」重新识别（不再只给缺失题目——只给缺失题会让模型倾向在每页都回答它，
+ * 导致同一题被分配到所有页、切片暴增）。候选必须与已有题目区域不大量重叠，且非作文类题目只能落到一个来源页。
+ */
+async function paperBgSupplementUncovered(db, pagesTable, info, pages, uncoveredIds, runtime) {
+  const allPublished = publishedQuestionsOf(info)
+  const missingIds = {}
+  ;(Array.isArray(uncoveredIds) ? uncoveredIds : []).forEach(function (qid) {
+    missingIds[String(qid)] = true
+  })
+  const missing = allPublished.filter(function (q) {
+    return missingIds[String(q.question_id || '')]
+  })
+  if (!runtime || !missing.length) return { added: 0 }
+  const at = new Date().toISOString()
+  const cropKey = function (crop) {
+    return crop && typeof crop === 'object' ? [crop.x, crop.y, crop.width, crop.height].join(',') : 'full'
+  }
+  const isEssayLike = function (q) {
+    const text = String((q && q.title) || '') + ' ' + String((q && q.question_no) || '')
+    return /作文|写作|论述|文章/.test(text)
+  }
+  const overlapRatio = function (a, b) {
+    if (!a || !b) return 0
+    const ix = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+    const iy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+    const minArea = Math.max(1e-9, Math.min(a.width * a.height, b.width * b.height))
+    return (ix * iy) / minArea
+  }
+  // 第一轮补救：每页都发「完整题目清单」，只收集缺失题目的候选（附模型置信度与页面顺序）
+  const candidates = {}
+  const pageList = Array.isArray(pages) ? pages : []
+  for (let pi = 0; pi < pageList.length; pi += 1) {
+    const page = pageList[pi]
+    const pageId = String((page && (page.id || page.page_id)) || '')
+    const pd = paperPageDataOf(page)
+    const dataUrl = String(pd.image_data || '')
+    if (!pageId || !dataUrl) continue
+    let assign = null
+    try {
+      assign = await requestAutoAnalyzeFromVision(runtime, dataUrl, allPublished)
+    } catch (error) {
+      continue
+    }
+    const existing = Array.isArray(pd.auto_question_map) ? pd.auto_question_map : []
+    const rawItems = Array.isArray(assign.items) ? assign.items : []
+    const grouped = {}
+    for (let i = 0; i < rawItems.length; i += 1) {
+      const raw = rawItems[i] && typeof rawItems[i] === 'object' ? rawItems[i] : {}
+      const qid = paperAutoAssignLib.matchQuestionLabel(String(raw.label || '').trim(), allPublished)
+      if (!qid || !missingIds[qid]) continue
+      // 与已识别为其它题目的区域大量重叠（>=50%）→ 可疑，丢弃
+      const clash = existing.some(function (item) {
+        return item && item.question_id !== qid && item.crop && raw.crop && overlapRatio(item.crop, raw.crop) >= 0.5
+      })
+      if (clash) continue
+      if (!grouped[qid]) grouped[qid] = { crops: [], hasFull: false }
+      if (raw.crop) grouped[qid].crops.push(raw.crop)
+      else grouped[qid].hasFull = true
+    }
+    Object.keys(grouped).forEach(function (qid) {
+      const entry = grouped[qid]
+      const crops = entry.hasFull
+        ? [null]
+        : paperAutoAssignLib.mergeConnectedCrops(entry.crops, 0.015).map(function (c) { return c })
+      if (!crops.length) return
+      if (!candidates[qid]) candidates[qid] = []
+      candidates[qid].push({
+        pageId: pageId,
+        pageIndex: pi,
+        confidence: Number(assign.confidence) || 0,
+        crops: crops
+      })
+    })
+  }
+  // 每道缺失题只接受一个来源页（作文类允许跨页续写）；多页候选时取模型置信度最高的那一页
+  let added = 0
+  for (let mi = 0; mi < missing.length; mi += 1) {
+    const q = missing[mi]
+    const qid = String(q.question_id || '')
+    const list = candidates[qid] || []
+    if (!list.length) continue
+    let chosen = list
+    if (!isEssayLike(q) && list.length > 1) {
+      const best = list.slice().sort(function (a, b) {
+        if (b.confidence !== a.confidence) return b.confidence - a.confidence
+        return a.pageIndex - b.pageIndex
+      })[0]
+      chosen = [best]
+    }
+    for (let ci = 0; ci < chosen.length; ci += 1) {
+      const cand = chosen[ci]
+      const page = pageList[cand.pageIndex]
+      const pageId = String((page && (page.id || page.page_id)) || '')
+      const pd = paperPageDataOf(page)
+      const prevMap = Array.isArray(pd.auto_question_map) ? pd.auto_question_map.slice() : []
+      const seen = {}
+      prevMap.forEach(function (item) {
+        if (item && item.question_id) seen[String(item.question_id) + '|' + cropKey(item.crop)] = true
+      })
+      let changed = false
+      cand.crops.forEach(function (crop) {
+        const key = qid + '|' + cropKey(crop)
+        if (seen[key]) return
+        const nearDup = prevMap.some(function (item) {
+          return item && String(item.question_id) === qid && overlapRatio(item.crop, crop) >= 0.7
+        })
+        if (nearDup) return
+        seen[key] = true
+        prevMap.push({ question_id: qid, crop: crop || null })
+        added += 1
+        changed = true
+      })
+      if (!changed) continue
+      const nextData = Object.assign({}, pd, {
+        auto_question_map: prevMap,
+        auto_assign_checked: true,
+        auto_assign_source: 'vision',
+        auto_assign_uncertain: false
+      })
+      const res = await db.from(pagesTable).update({ data: nextData, updated_at: at }).eq('id', pageId)
+      if (res && res.error) logInternalError('paper background supplement save', res.error)
+    }
+  }
+  return { added: added }
+}
+
+/** 标记整卷是否仍在后台处理队列中（true=待/正在处理；false=已完成/失败到上限，离开队列） */
+async function paperBgSetQueueActive(db, submissions, parentId, active) {
+  try {
+    const fresh = await paperBgReadParent(db, submissions, parentId)
+    if (!fresh) return
+    const at = new Date().toISOString()
+    await db
+      .from(submissions)
+      .update({ data: Object.assign({}, fresh.data, { queue_active: active === true }), updated_at: at })
+      .eq('id', parentId)
+  } catch (error) {
+    logInternalError('paper background set queue active', error)
+  }
+}
+
+function paperBgAutoOf(data) {
+  return data && data.auto_processing && typeof data.auto_processing === 'object' ? data.auto_processing : {}
+}
+
+function paperBgLeaseFresh(auto) {
+  const lease = auto && auto.lease && typeof auto.lease === 'object' ? auto.lease : null
+  if (!lease) return false
+  return Date.now() - (Date.parse(lease.at || '') || 0) < PAPER_LEASE_TTL_MS
+}
+
+function paperBgEligible(row, auto) {
+  const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+  if (!row || !row.id || d.is_deleted === true || d.split_done === true) return false
+  if (!paperSubmissionLib.isPaperSubmissionData(d)) return false
+  if (String(d.state || '') !== 'queued_initial') return false
+  if (paperBgState.inFlight.has(row.id)) return false
+  const status = String(auto.status || 'queued')
+  if (status === 'done') return false
+  if (paperBgLeaseFresh(auto)) return false
+  if (status === 'failed') {
+    const attempts = Number(auto.attempts) || 0
+    if (attempts >= PAPER_MAX_ATTEMPTS) return false
+    const updatedAt = Date.parse(auto.updated_at || auto.failed_at || row.updated_at || '') || 0
+    if (Date.now() - updatedAt < PAPER_FAILED_RETRY_GAP_MS) return false
+  }
+  return true
+}
+
+async function paperBgPatchAuto(db, submissions, parentId, mutate) {
+  const fresh = await paperBgReadParent(db, submissions, parentId)
+  if (!fresh) return null
+  const auto = paperBgAutoOf(fresh.data)
+  const nextAuto = mutate(Object.assign({}, auto), fresh.data)
+  const at = new Date().toISOString()
+  nextAuto.updated_at = at
+  await db
+    .from(submissions)
+    .update({ data: Object.assign({}, fresh.data, { auto_processing: nextAuto }), updated_at: at })
+    .eq('id', parentId)
+  return fresh
+}
+
+async function paperBgReleaseLease(db, submissions, parentId, token) {
+  try {
+    await paperBgPatchAuto(db, submissions, parentId, function (auto) {
+      if (auto.lease && auto.lease.token === token) auto.lease = null
+      return auto
+    })
+  } catch (error) {
+    logInternalError('paper background release lease', error)
+  }
+}
+
+async function paperBgMarkFailed(db, submissions, events, parentId, message) {
+  try {
+    const fresh = await paperBgReadParent(db, submissions, parentId)
+    if (!fresh) return
+    if (fresh.data.split_done === true || String(fresh.data.state || '') !== 'queued_initial') return
+    const prev = paperBgAutoOf(fresh.data)
+    const at = new Date().toISOString()
+    const attempts = (Number(prev.attempts) || 0) + 1
+    const next = Object.assign({}, prev, {
+      status: 'failed',
+      error: String(message || '后台处理失败').slice(0, 300),
+      failed_at: at,
+      updated_at: at,
+      attempts: attempts,
+      lease: null
+    })
+    const exhausted = attempts >= PAPER_MAX_ATTEMPTS
+    await db
+      .from(submissions)
+      .update({ data: Object.assign({}, fresh.data, { auto_processing: next, queue_active: exhausted ? false : true }), updated_at: at })
+      .eq('id', parentId)
+    await insertEventBestEffort(db, events, {
+      id: 'evt_' + require('node:crypto').randomBytes(12).toString('hex'),
+      owner_id: String(fresh.data.student_uid || ''),
+      data: {
+        submission_id: parentId,
+        paper_id: String(fresh.data.paper_id || ''),
+        type: 'paper_process_failed',
+        from: 'queued_initial',
+        to: 'queued_initial',
+        actor_uid: String(fresh.data.student_uid || ''),
+        actor_name: String(fresh.data.student_name || ''),
+        actor_source: 'system_background',
+        reason: '后台处理失败（第 ' + attempts + ' 次）：' + String(message || '').slice(0, 200),
+        created_at: at
+      },
+      created_at: at,
+      updated_at: at
+    })
+  } catch (error) {
+    logInternalError('paper background mark failed', error)
+  }
+}
+
+/**
+ * 处理单个整卷提交：逐页调用视觉模型（先方向判断并转正去边，再识别题目归属与裁切区域），
+ * 全部页面就绪后按题切分生成逐题子提交（直接待初批）。幂等、可重试：
+ * - 已处理的页会跳过；已切分的记录直接返回；
+ * - 处理期间持有租约（lease），同一提交同时只允许一个处理者；
+ * - options.budgetMs > 0 时最多处理到预算时间后让出，由队列后续继续。
+ */
+/**
+ * 重新切分前的保护：只允许「尚未开始老师处理」的整卷（子提交都是待初批/草稿、无作答文本/终审分）。
+ * 一旦有 OCR 转写文本、AI 初批或终审，就不能作废切片，避免丢失老师工作。
+ */
+async function paperBgResplitGuard(db, submissions, parentId) {
+  const childAll = await queryAllRows(db, submissions, function (q) {
+    return q.eq('data->>paper_submission_id', parentId)
+  })
+  const rows = childAll.filter(function (row) {
+    const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+    return d.is_deleted !== true
+  })
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]
+    const d = row.data && typeof row.data === 'object' ? row.data : {}
+    const state = String(d.state || '')
+    const started =
+      (state !== 'queued_initial' && state !== 'draft') ||
+      String(d.answer_text || '').trim().length > 0 ||
+      (d.final_score !== null && d.final_score !== undefined) ||
+      Boolean(d.ai_snapshot) ||
+      Boolean(d.initial_done_at)
+    if (started) {
+      return {
+        ok: false,
+        code: 'PAPER_RESPLIT_LOCKED',
+        message: '该整卷已有 OCR 转写/批改内容，不能重新切分；如需重切请先删除本次整卷提交由学员重新上传',
+        detail: { submission_id: row.id, state: state }
+      }
+    }
+  }
+  return { ok: true }
+}
+
+async function runPaperBackgroundProcessing(parentId, options) {
+  const id = String(parentId || '').trim()
+  if (!id) return { ok: false, error: '缺少整卷提交 ID' }
+  if (paperBgState.inFlight.has(id)) return { ok: false, skipped: true, reason: 'in_flight', pending: null }
+  paperBgState.inFlight.add(id)
+  const opts = options && typeof options === 'object' ? options : {}
+  const budgetMs = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : 0
+  const startedAt = Date.now()
+  const token = 'bg_' + require('node:crypto').randomBytes(8).toString('hex')
+  let leaseHeld = false
+  let queueActivated = false
+  try {
+    const { db } = await getDb()
+    const submissions = await tableOf('submissions')
+    const pagesTable = await tableOf('submission_pages')
+    const events = await tableOf('submission_events')
+    const initial = await paperBgReadParent(db, submissions, id)
+    if (!initial) return { ok: false, error: '整卷提交不存在' }
+    let parentData0 = initial.data
+    if (String(parentData0.state || '') !== 'queued_initial' || parentData0.is_deleted === true) {
+      return { ok: true, skipped: true, done: parentData0.split_done === true, pending: 0 }
+    }
+    if (!paperSubmissionLib.isPaperSubmissionData(parentData0)) return { ok: false, error: '该提交不是整卷提交' }
+    // 重新切分：仅老师/管理员手动触发（resplit=true）且尚未开始批改；作废旧切片后按新规则重新判方向/识别/切分
+    if (parentData0.split_done === true) {
+      if (opts.resplit !== true) return { ok: true, skipped: true, done: true, pending: 0 }
+      const guard = await paperBgResplitGuard(db, submissions, id)
+      if (!guard.ok) return { ok: false, error: guard.message, code: guard.code, detail: guard.detail || null }
+      await discardPaperChildren(db, submissions, id)
+      const resetAt = new Date().toISOString()
+      const resetData = Object.assign({}, parentData0, {
+        split_done: false,
+        queue_active: true,
+        page_assignments: [],
+        question_splits: [],
+        child_submission_ids: [],
+        auto_processing: {
+          status: 'queued',
+          queued_at: resetAt,
+          updated_at: resetAt,
+          total_pages: Number(parentData0.auto_processing && parentData0.auto_processing.total_pages) || Number(parentData0.page_count) || 0,
+          done_pages: 0,
+          attempts: 0,
+          note: '手动重新切分：重新判断方向并识别题目与裁切区域'
+        }
+      })
+      const resetRes = await db
+        .from(submissions)
+        .update({ data: resetData, updated_at: resetAt })
+        .eq('id', id)
+      if (resetRes.error) {
+        logInternalError('paper resplit reset parent', resetRes.error)
+        return { ok: false, error: '重新切分重置提交失败，请重试', code: 'PAPER_RESPLIT_FAILED' }
+      }
+      parentData0 = resetData
+    }
+    const auto0 = paperBgAutoOf(parentData0)
+    const lock = auto0.lease && typeof auto0.lease === 'object' ? auto0.lease : null
+    if (lock && lock.token !== token && paperBgLeaseFresh(auto0)) {
+      return { ok: false, skipped: true, reason: 'locked', pending: null }
+    }
+    const attempts0 = Number(auto0.attempts) || 0
+    if (String(auto0.status || '') === 'failed' && attempts0 >= PAPER_MAX_ATTEMPTS && opts.resetAttempts !== true) {
+      return { ok: false, skipped: true, reason: 'attempts_exhausted', pending: null }
+    }
+    const ctx = paperBgCtxFromParent(parentData0)
+    if (!ctx.uid || !ctx.classId) {
+      await paperBgMarkFailed(db, submissions, events, id, '整卷提交缺少学员或班级信息，无法后台处理')
+      return { ok: false, error: '整卷提交缺少学员或班级信息' }
+    }
+    const info = await loadPaperContextForStudent(ctx, String(parentData0.paper_id || ''))
+    if (!info.ok) {
+      const message = String(info.message || '读取试卷题目失败')
+      await paperBgMarkFailed(db, submissions, events, id, message)
+      return { ok: false, error: message }
+    }
+    await paperBgPatchAuto(db, submissions, id, function (auto) {
+      auto.status = 'processing'
+      auto.started_at = auto.started_at || new Date().toISOString()
+      auto.lease = { token: token, at: new Date().toISOString() }
+      if (opts.resetAttempts === true) auto.attempts = 0
+      delete auto.error
+      delete auto.failed_at
+      return auto
+    })
+    leaseHeld = true
+    // 进入实际处理即标记在队列中（涵盖手动重试/整卷批阅读取/恢复等直接 kick 的旧记录：即使原记录缺少 queue_active 也会被重新纳入队列续跑）
+    if (!queueActivated) {
+      queueActivated = true
+      await paperBgSetQueueActive(db, submissions, id, true)
+    }
+
+    let pages = await loadPaperSourcePages(db, pagesTable, id)
+    if (!pages.length) {
+      await paperBgMarkFailed(db, submissions, events, id, '整卷提交没有可处理的作答图片')
+      leaseHeld = false
+      return { ok: false, error: '整卷提交没有可处理的作答图片' }
+    }
+    let pendingPages = pages.filter(paperBgPagePending)
+    // 重新切分（老师/管理员显式操作）：重置全部页的方向+归属结果，重新判方向（从原图重新派生）并识别；
+    // 失败重试：只在「所有页都已识别过」（失败发生在最终归属/切分阶段）时才清空归属重新识别，且保留已转正方向；
+    // 若仍有未处理完的页（例如某页方向请求超时），直接续跑未完成的页，不把已完成页重跑一遍导致超时。
+    if (opts.resplit === true) {
+      await paperBgResetAssignments(db, pagesTable, pages, { resetOrientation: true })
+      pages = await loadPaperSourcePages(db, pagesTable, id)
+      pendingPages = pages.filter(paperBgPagePending)
+    } else if (
+      (opts.resetAttempts === true || opts.resetAssignments === true) &&
+      pendingPages.length === 0
+    ) {
+      await paperBgResetAssignments(db, pagesTable, pages, { resetOrientation: false })
+      pages = await loadPaperSourcePages(db, pagesTable, id)
+      pendingPages = pages.filter(paperBgPagePending)
+    }
+    const processingDeadline = budgetMs > 0 ? startedAt + budgetMs : 0
+    while (pendingPages.length > 0) {
+      // 到预算就不再开始新一批（单批内仍会把已开始的页做完），避免超出函数/网关时限导致客户端读不到响应
+      if (processingDeadline && Date.now() >= processingDeadline) break
+      const batch = pendingPages.slice(0, PAPER_BG_PAGE_CONCURRENCY)
+      const batchResults = await Promise.all(
+        batch.map(async function (page) {
+          try {
+            const result = await autoAnalyzePaperPages(db, pagesTable, events, ctx, info, [page], {
+              allowVision: true
+            })
+            return { page: page, result: result }
+          } catch (error) {
+            return {
+              page: page,
+              result: {
+                ok: false,
+                code: (error && error.code) || 'AUTO_ANALYZE_FAILED',
+                message: (error && error.message) || '后台识别失败'
+              }
+            }
+          }
+        })
+      )
+      const failed = batchResults.find(function (item) {
+        return !item.result || item.result.ok !== true
+      })
+      if (failed) {
+        const errResult = failed.result || {}
+        const pageNo = Number(paperPageDataOf(failed.page).page_no) || 1
+        const rawMessage = String(errResult.message || '后台识别失败')
+        const message = rawMessage.indexOf('第 ' + pageNo + ' 页') === 0 ? rawMessage : '第 ' + pageNo + ' 页：' + rawMessage
+        await paperBgMarkFailed(db, submissions, events, id, message)
+        leaseHeld = false
+        return { ok: false, error: message, code: errResult.code || 'AUTO_ANALYZE_FAILED' }
+      }
+      pages = await loadPaperSourcePages(db, pagesTable, id)
+      pendingPages = pages.filter(paperBgPagePending)
+      const total = pages.length
+      const done = total - pendingPages.length
+      await paperBgPatchAuto(db, submissions, id, function (auto) {
+        auto.status = 'processing'
+        auto.total_pages = total
+        auto.done_pages = done
+        auto.lease = { token: token, at: new Date().toISOString() }
+        return auto
+      })
+      if (budgetMs > 0 && Date.now() - startedAt >= budgetMs) break
+    }
+
+    if (pendingPages.length > 0) {
+      await paperBgReleaseLease(db, submissions, id, token)
+      leaseHeld = false
+      return { ok: true, done: false, pending: pendingPages.length, total: pages.length }
+    }
+
+    // 全部页就绪：按已存储的识别结果统一做题目归属并切分
+    const storedModelResults = {}
+    pages.forEach(function (page) {
+      const pd = paperPageDataOf(page)
+      const pid = String(page.id || page.page_id || '')
+      if (!pid) return
+      const map = Array.isArray(pd.auto_question_map) ? pd.auto_question_map : []
+      storedModelResults[pid] = {
+        rotate: 0,
+        confidence: Number(pd.orientation_confidence) || 0.9,
+        items: map.map(function (item) {
+          return { label: String((item && item.question_id) || ''), crop: item && item.crop ? item.crop : null }
+        })
+      }
+    })
+    let collective = paperAutoAssignLib.planAutoAssignments({
+      pages: pages.map(function (page) {
+        return { id: page.id || page.page_id || '' }
+      }),
+      questions: publishedQuestionsOf(info),
+      modelResults: storedModelResults
+    })
+    // 第一轮识别有题目未被任何页覆盖：用「只含缺失题目」的提示词逐页再找一次并合并切片
+    if (
+      collective.uncoveredQuestionIds.length > 0 &&
+      collective.missingPages === 0 &&
+      (budgetMs === 0 || Date.now() - startedAt < budgetMs * 0.5)
+    ) {
+      try {
+        const runtime = await readOrientationVisionRuntime()
+        if (runtime) {
+          const supplemented = await paperBgSupplementUncovered(
+            db,
+            pagesTable,
+            info,
+            pages,
+            collective.uncoveredQuestionIds,
+            runtime
+          )
+          if (supplemented.added > 0) {
+            pages = await loadPaperSourcePages(db, pagesTable, id)
+            const rebuilt = {}
+            pages.forEach(function (page) {
+              const pd = paperPageDataOf(page)
+              const pid = String(page.id || page.page_id || '')
+              if (!pid) return
+              const map = Array.isArray(pd.auto_question_map) ? pd.auto_question_map : []
+              rebuilt[pid] = {
+                rotate: 0,
+                confidence: Number(pd.orientation_confidence) || 0.9,
+                items: map.map(function (item) {
+                  return { label: String((item && item.question_id) || ''), crop: item && item.crop ? item.crop : null }
+                })
+              }
+            })
+            collective = paperAutoAssignLib.planAutoAssignments({
+              pages: pages.map(function (page) {
+                return { id: page.id || page.page_id || '' }
+              }),
+              questions: publishedQuestionsOf(info),
+              modelResults: rebuilt
+            })
+          }
+        }
+      } catch (error) {
+        logInternalError('paper background supplement pass', error)
+      }
+    }
+    if (collective.missingPages > 0) {
+      const message = '有 ' + collective.missingPages + ' 页作答图片未识别出所属题目'
+      await paperBgMarkFailed(db, submissions, events, id, message)
+      leaseHeld = false
+      return { ok: false, error: message, code: 'AUTO_ASSIGN_INCOMPLETE' }
+    }
+    if (collective.uncoveredQuestionIds.length > 0) {
+      const missingNames = collective.uncoveredQuestionIds.map(function (qid) {
+        const q = info.questionMap && info.questionMap[qid] ? info.questionMap[qid].data || {} : {}
+        return String(q.question_no || qid).slice(0, 20)
+      })
+      const message = '后台未识别到部分题目的作答区域（' + collective.uncoveredQuestionIds.length + ' 题：' + missingNames.join('、') + '）'
+      // 下次重试重新调用视觉模型（旧识别结果未覆盖这些题目，直接复用必然再次失败）
+      await paperBgResetAssignments(db, pagesTable, pages)
+      await paperBgMarkFailed(db, submissions, events, id, message)
+      leaseHeld = false
+      return { ok: false, error: message, code: 'AUTO_ASSIGN_INCOMPLETE' }
+    }
+    const plan = paperSubmissionLib.planPageSplits({
+      pages: pages,
+      splits: collective.assignments,
+      question_ids: info.publishedIds
+    })
+    if (!plan.ok) {
+      const message = String(plan.message || '后台按题切分失败')
+      await paperBgMarkFailed(db, submissions, events, id, message)
+      leaseHeld = false
+      return { ok: false, error: message, code: plan.code }
+    }
+    const reportByPage = {}
+    collective.pageReports.forEach(function (item) {
+      reportByPage[item.page_id] = item
+    })
+    const orientationReport = pages.map(function (page, index) {
+      const pd = paperPageDataOf(page)
+      const pid = String(page.id || page.page_id || '')
+      const planReport = reportByPage[pid] || { source: 'missing', uncertain: true, question_ids: [] }
+      return {
+        page_id: pid,
+        page_no: Number(pd.page_no) || index + 1,
+        rotate: Number(pd.auto_rotate) || 0,
+        source: planReport.source === 'vision' ? 'vision' : 'missing',
+        confidence: Number(pd.orientation_confidence) || 0,
+        uncertain: Boolean(planReport.uncertain),
+        question_ids: Array.isArray(planReport.question_ids) ? planReport.question_ids : []
+      }
+    })
+    const splitAt = new Date().toISOString()
+    const freshParent = await paperBgReadParent(db, submissions, id)
+    if (!freshParent) return { ok: false, error: '整卷提交不存在' }
+    const applied = await applyPaperSplit(
+      db,
+      submissions,
+      pagesTable,
+      events,
+      ctx,
+      freshParent.row,
+      freshParent.data,
+      info,
+      plan,
+      orientationReport,
+      { childState: 'queued_initial', at: splitAt }
+    )
+    if (!applied.ok) {
+      const message = String(applied.message || '后台按题切分失败')
+      await paperBgMarkFailed(db, submissions, events, id, message)
+      leaseHeld = false
+      return { ok: false, error: message, code: applied.code || 'PAPER_SPLIT_FAILED' }
+    }
+    const finishedAt = new Date().toISOString()
+    await paperBgPatchAuto(db, submissions, id, function (auto) {
+      auto.status = 'done'
+      auto.finished_at = finishedAt
+      auto.total_pages = plan.total_pages
+      auto.done_pages = pages.length
+      auto.rotated_count = orientationReport.filter(function (item) {
+        return item.rotate !== 0
+      }).length
+      auto.question_count = applied.splitMeta.length
+      auto.page_count = plan.total_pages
+      auto.slice_count = plan.total_assignments
+      auto.pages = orientationReport
+      auto.lease = null
+      auto.error = ''
+      return auto
+    })
+    leaseHeld = false
+    return {
+      ok: true,
+      done: true,
+      question_count: applied.splitMeta.length,
+      page_count: plan.total_pages,
+      slice_count: plan.total_assignments
+    }
+  } catch (error) {
+    logInternalError('paper background process', error)
+    try {
+      const { db } = await getDb()
+      const submissions = await tableOf('submissions')
+      const events = await tableOf('submission_events')
+      await paperBgMarkFailed(db, submissions, events, id, (error && error.message) || '后台处理异常')
+    } catch (inner) {
+      /* ignore */
+    }
+    return { ok: false, error: (error && error.message) || '后台处理异常' }
+  } finally {
+    if (leaseHeld) {
+      try {
+        const { db } = await getDb()
+        const submissions = await tableOf('submissions')
+        await paperBgReleaseLease(db, submissions, id, token)
+      } catch (error) {
+        /* ignore */
+      }
+    }
+    paperBgState.inFlight.delete(id)
+  }
+}
+
+/**
+ * 扫描后台队列待处理任务（只读 submissions，不区分学员/老师触发）。
+ * 队列只装「在队列中」的整卷：提交/重切/重试/恢复时写 queue_active=true；切分完成或失败到上限时写 false。
+ * 历史已完成记录不再留在待处理队列里（此前它们同为 state='queued_initial'，靠内存过滤，日积月累会挤占候选名额）。
+ * 候选按 queue_active=true 过滤后仍按 id 游标分页、内存做租约/重试间隔等 eligibility 判断，再按 updated_at 升序取最旧。
+ */
+async function listPaperQueueCandidates(limit) {
+  const max = Number(limit) > 0 ? Number(limit) : 40
+  const { db } = await getDb()
+  const submissions = await tableOf('submissions')
+  const eligible = []
+  let lastId = ''
+  for (let page = 0; page < 50; page += 1) {
+    let builder = db
+      .from(submissions)
+      .select('*')
+      .eq('data->>state', 'queued_initial')
+      .eq('data->>submission_mode', paperSubmissionLib.PAPER_SUBMISSION_MODE)
+      .eq('data->>queue_active', 'true')
+    if (lastId) builder = builder.gt('id', lastId)
+    const res = await builder.order('id', { ascending: true }).limit(200)
+    if (res && res.error) break
+    const rows = Array.isArray(res.data) ? res.data : []
+    if (!rows.length) break
+    rows.forEach(function (row) {
+      const d = row && row.data && typeof row.data === 'object' ? row.data : {}
+      if (paperBgEligible({ id: row.id, data: d, updated_at: row.updated_at }, paperBgAutoOf(d))) {
+        eligible.push({ id: row.id, updated_at: String(row.updated_at || '') })
+      }
+    })
+    lastId = String(rows[rows.length - 1].id || '')
+    if (rows.length < 200) break
+  }
+  eligible.sort(function (a, b) {
+    if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? -1 : 1
+    return String(a.id || '') < String(b.id || '') ? -1 : 1
+  })
+  return eligible.slice(0, max)
+}
+
+async function countPendingPaperQueue() {
+  try {
+    const list = await listPaperQueueCandidates(100)
+    return list.length
+  } catch (error) {
+    logInternalError('paper queue count', error)
+    return 0
+  }
+}
+
+function schedulePaperQueueContinuation(delayMs) {
+  if (paperBgState.continueTimer) return
+  const delay = Number(delayMs) > 0 ? Number(delayMs) : 250
+  paperBgState.continueTimer = setTimeout(function () {
+    paperBgState.continueTimer = null
+    void (async function () {
+      try {
+        await runPaperQueueWorker({ budgetMs: PAPER_QUEUE_BUDGET_MS })
+      } catch (error) {
+        logInternalError('paper queue continuation', error)
+      }
+    })()
+  }, delay)
+  // 后台定时器不阻止进程退出
+  if (paperBgState.continueTimer && typeof paperBgState.continueTimer.unref === 'function') {
+    paperBgState.continueTimer.unref()
+  }
+}
+
+/**
+ * 后台队列 worker：扫描待处理整卷列表，按并发上限领取任务并逐页识别、切分。
+ * - 同时最多处理 PAPER_QUEUE_JOB_CONCURRENCY 份整卷（每份内部最多 2 页并发视觉调用）；
+ * - 单次调用最多运行 budgetMs（默认 25s），到点让出并在仍有任务时安排续跑；
+ * - 多实例并发安全：每份提交的租约保证同一提交只被一个处理者处理。
+ */
+async function runPaperQueueWorker(options) {
+  if (paperBgState.workerRunning) {
+    return { ok: true, skipped: true, reason: 'worker_busy', processed: 0, pending: null }
+  }
+  paperBgState.workerRunning = true
+  const opts = options && typeof options === 'object' ? options : {}
+  const budget = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : PAPER_QUEUE_BUDGET_MS
+  const startedAt = Date.now()
+  let processed = 0
+  let failed = 0
+  let skipped = 0
+  let hadWork = false
+  try {
+    while (Date.now() - startedAt < budget) {
+      const candidates = await listPaperQueueCandidates(20)
+      const ids = candidates
+        .map(function (row) {
+          return row.id
+        })
+        .filter(function (id) {
+          return !paperBgState.inFlight.has(id)
+        })
+        .slice(0, PAPER_QUEUE_JOB_CONCURRENCY)
+      if (!ids.length) break
+      hadWork = true
+      const remaining = Math.max(4000, budget - (Date.now() - startedAt))
+      const results = await Promise.all(
+        ids.map(function (id) {
+          return runPaperBackgroundProcessing(id, { budgetMs: remaining })
+        })
+      )
+      results.forEach(function (result) {
+        if (!result) return
+        if (result.skipped) skipped += 1
+        else if (result.ok === false) failed += 1
+        else processed += 1
+      })
+      if (results.every(function (result) { return result && result.skipped })) break
+    }
+  } finally {
+    paperBgState.workerRunning = false
+  }
+  const pending = await countPendingPaperQueue()
+  if (pending > 0) schedulePaperQueueContinuation(250)
+  else if (failed > 0) schedulePaperQueueContinuation(PAPER_FAILED_RETRY_GAP_MS + 1000)
+  return {
+    ok: true,
+    processed: processed,
+    failed: failed,
+    skipped: skipped,
+    pending: pending,
+    done: pending === 0,
+    budget_ms: budget,
+    job_concurrency: PAPER_QUEUE_JOB_CONCURRENCY,
+    page_concurrency: PAPER_BG_PAGE_CONCURRENCY
+  }
+}
+
+/** 提交/内部触发：后台启动队列 worker（节流，避免每个请求都启动） */
+function triggerPaperQueueWorker(options) {
+  const now = Date.now()
+  if (paperBgState.workerRunning) return false
+  if (now - paperBgState.lastTriggerAt < PAPER_TRIGGER_THROTTLE_MS) return false
+  paperBgState.lastTriggerAt = now
+  setTimeout(function () {
+    void (async function () {
+      try {
+        await runPaperQueueWorker(Object.assign({ budgetMs: PAPER_QUEUE_BUDGET_MS }, options || {}))
+      } catch (error) {
+        logInternalError('paper queue trigger', error)
+      }
+    })()
+  }, 30)
+  return true
+}
+
+/* --------------------------- 内部处理通道（HMAC 签名） --------------------------- */
+
+function paperInternalSecret() {
+  return String(process.env.OPEN_SES_APP_SECRET || '').trim()
+}
+
+function paperInternalSign(message, ts) {
+  const secret = paperInternalSecret()
+  if (!secret) return ''
+  return require('node:crypto')
+    .createHmac('sha256', secret)
+    .update(String(message) + '|' + String(ts))
+    .digest('hex')
+}
+
+function paperInternalVerify(message, ts, sig) {
+  const expected = paperInternalSign(message, ts)
+  const expectedBuf = Buffer.from(expected || '')
+  const sigBuf = Buffer.from(String(sig || ''))
+  if (!expected || !ts || Math.abs(Date.now() - ts) > 10 * 60 * 1000) return false
+  if (expectedBuf.length !== sigBuf.length) return false
+  return require('node:crypto').timingSafeEqual(expectedBuf, sigBuf)
+}
+
+/**
+ * 内部处理通道（平台员工侧 api 函数调用，非学员浏览器调用）：
+ * 用 OPEN_SES_APP_SECRET 的 HMAC 签名校验，代替学员 token 触发指定整卷的后台处理。
+ */
+async function actionPaperProcessingKick(payload) {
+  const parentId = String(payload.paper_submission_id || '').trim()
+  const ts = Number(payload.ts) || 0
+  const sig = String(payload.sig || '')
+  if (!parentId) return fail('BAD_ARGUMENT', '缺少 paper_submission_id')
+  if (!paperInternalVerify(parentId, ts, sig)) return fail('FORBIDDEN', '内部处理签名无效或已过期')
+  const waitMs = Math.min(Math.max(Number(payload.wait_ms) || 20000, 5000), 28000)
+  const result = await runPaperBackgroundProcessing(parentId, {
+    budgetMs: waitMs,
+    resetAttempts: payload.reset_attempts === true,
+    resplit: payload.resplit === true
+  })
+  // 到预算仍有待处理页：交给后台队列续跑（与提交后入队同一套队列 worker）
+  if (result && result.ok === true && result.done !== true && Number(result.pending) > 0) {
+    try {
+      triggerPaperQueueWorker()
+    } catch (error) {
+      logInternalError('paper kick continuation trigger', error)
+    }
+  }
+  return ok(Object.assign({ submission_id: parentId }, result))
+}
+
+/**
+ * 后台队列内部推进通道（api 函数/内部调用）：按并发上限处理待处理整卷列表一段，
+ * 签名消息为 'queue|' + ts；学员端不调用、不感知。
+ */
+async function actionPaperProcessingQueue(payload) {
+  const ts = Number(payload.ts) || 0
+  const sig = String(payload.sig || '')
+  if (!paperInternalVerify('queue', ts, sig)) return fail('FORBIDDEN', '内部队列签名无效或已过期')
+  const waitMs = Math.min(Math.max(Number(payload.wait_ms) || PAPER_QUEUE_BUDGET_MS, 5000), 28000)
+  const result = await runPaperQueueWorker({ budgetMs: waitMs })
+  return ok(Object.assign({}, result))
+}
+
 module.exports = {
   actionAssignmentGet,
   actionAssignmentList,
   actionPageImageGet,
+  actionPaperProcessingKick,
+  actionPaperProcessingQueue,
   actionPaperSubmissionAutoPage,
+  actionPaperSubmissionCheckImage,
   actionPaperSubmissionCreate,
+  actionPaperSubmissionFinalize,
   actionPaperSubmissionPageAdd,
   actionPaperSubmissionPageRemove,
   actionPaperSubmissionPageUpdate,
+  actionPaperSubmissionProcessError,
+  actionPaperSubmissionRemove,
   actionPaperSubmissionSplit,
   actionPaperSubmissionSubmit,
   actionPaperSubmissionView,

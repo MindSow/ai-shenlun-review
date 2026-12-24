@@ -66,18 +66,22 @@ function createPaperHandlers(deps) {
 
 async function handlePaperList(payload) {
   await requireIdentity()
-  const allRows = await query('papers', function (q) {
-    return q.order('created_at', { ascending: false }).limit(MAX_LIMIT)
-  })
-  // 软删除的试卷不再出现在题库列表（数据行保留，历史可审计）
-  const rows = allRows.filter(function (row) {
-    const d = isPlainObject(row.data) ? row.data : {}
-    return d.is_deleted !== true
-  })
+  const allPapers = await queryAll('papers')
+  // 软删除的试卷不再出现在题库列表（数据行保留，历史可审计）；先过滤再排序截断，避免历史软删试卷占满名额
+  const rows = allPapers
+    .filter(function (row) {
+      const d = isPlainObject(row.data) ? row.data : {}
+      return d.is_deleted !== true
+    })
+    .sort(function (a, b) {
+      const ta = String(a.created_at || '')
+      const tb = String(b.created_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(b.id || '').localeCompare(String(a.id || ''))
+    })
+    .slice(0, MAX_LIMIT)
 
-  const questionRows = await query('questions', function (q) {
-    return q.limit(MAX_LIMIT)
-  }).catch(function () {
+  const questionRows = await queryAll('questions').catch(function () {
     return []
   })
   const stats = await buildQuestionStats()
@@ -1578,17 +1582,24 @@ async function handleQuestionList(payload) {
   const limit = pickLimit(payload.limit, 100)
   const paperFilter = asString(payload.paper_id, '').trim()
 
-  const rawRows = await query('questions', function (q) {
-    if (paperFilter) {
-      return q.eq('data->>paper_id', paperFilter).order('created_at', { ascending: false }).limit(limit)
-    }
-    return q.order('created_at', { ascending: false }).limit(limit)
+  const rawRows = await queryAll('questions', function (q) {
+    if (paperFilter) return q.eq('data->>paper_id', paperFilter)
+    return q
   })
-  // 软删除的题目不再出现在列表；清洗导入未就绪的草稿题只在「进入试卷」里展示修改
-  const rows = rawRows.filter(function (row) {
-    const d = isPlainObject(row.data) ? row.data : {}
-    return d.is_deleted !== true && !draftIsPending(d)
-  })
+  // 软删除的题目不再出现在列表；清洗导入未就绪的草稿题只在「进入试卷」里展示修改；
+  // 先全量分页过滤再按创建时间排序截断 limit，避免软删/草稿历史题挤占名额
+  const rows = rawRows
+    .filter(function (row) {
+      const d = isPlainObject(row.data) ? row.data : {}
+      return d.is_deleted !== true && !draftIsPending(d)
+    })
+    .sort(function (a, b) {
+      const ta = String(a.created_at || '')
+      const tb = String(b.created_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(b.id || '').localeCompare(String(a.id || ''))
+    })
+    .slice(0, limit)
 
   // 统计需要「这道题发给了几个班、收到几份提交」，
   // 这些是列表页做取舍的依据（没发过的题 vs 已收 20 份的题，优先级完全不同）
@@ -1857,8 +1868,9 @@ async function handleAssignmentCreate(payload) {
   }
 
   // 重复发布检查：同一道题发给同一个班只应有一条有效记录，否则学员会看到两条一样的作业
-  const existing = await query('assignments', function (q) {
-    return q.eq('data->>class_id', classId).limit(MAX_LIMIT)
+  // 分页读取本班全部发布记录：历史发布超过单页上限后仍能检出重复发布
+  const existing = await queryAll('assignments', function (q) {
+    return q.eq('data->>class_id', classId)
   })
   const duplicated = existing.find(function (row) {
     const d = isPlainObject(row.data) ? row.data : {}
@@ -2011,8 +2023,9 @@ async function handlePaperAssignmentCreate(payload, actor, role, paperId) {
   }
 
   const ordered = sortQuestionsByNo(formalQuestions)
-  const existing = await query('assignments', function (q) {
-    return q.eq('data->>class_id', classId).limit(MAX_LIMIT)
+  // 分页读取本班全部发布记录：历史发布超过单页上限后仍能正确跳过已发布题目
+  const existing = await queryAll('assignments', function (q) {
+    return q.eq('data->>class_id', classId)
   }).catch(function () {
     return []
   })
@@ -2130,16 +2143,23 @@ async function handleAssignmentList(payload) {
     })
   }
 
-  const rows = await query('assignments', function (q) {
-    return q.order('created_at', { ascending: false }).limit(limit)
-  })
-
-  const filtered = classIds.length
-    ? rows.filter(function (row) {
-        const data = isPlainObject(row.data) ? row.data : {}
-        return classIds.indexOf(asString(data.class_id, '')) !== -1
-      })
-    : rows
+  const allAssignments = await queryAll('assignments')
+  // 先按可见班级过滤再按创建时间排序截断 limit：全库历史作业不能把本班作业挤出列表
+  const filtered = (
+    classIds.length
+      ? allAssignments.filter(function (row) {
+          const data = isPlainObject(row.data) ? row.data : {}
+          return classIds.indexOf(asString(data.class_id, '')) !== -1
+        })
+      : allAssignments
+  )
+    .sort(function (a, b) {
+      const ta = String(a.created_at || '')
+      const tb = String(b.created_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(b.id || '').localeCompare(String(a.id || ''))
+    })
+    .slice(0, limit)
 
   // join 题目：assignment 只是指针，题干在 questions 里
   const questionIds = filtered.map(function (row) {
@@ -2275,8 +2295,9 @@ async function syncPaperParentRollup(parentId) {
   const parent = await getById('submissions', id)
   if (!parent || !isPlainObject(parent.data) || parent.data.is_deleted === true) return null
 
-  const childRows = await query('submissions', function (q) {
-    return q.eq('data->>paper_submission_id', id).limit(100)
+  // 分页读取全部子提交再过滤软删除：多次重切累积的旧子提交不能把当前子提交挤出
+  const childRows = await queryAll('submissions', function (q) {
+    return q.eq('data->>paper_submission_id', id)
   }).catch(function () {
     return []
   })
@@ -2332,6 +2353,590 @@ async function syncPaperParentRollup(parentId) {
   return summary
 }
 
+/** 计算内部调用签名（HMAC-SHA256，WebCrypto，不直接 require） */
+async function signStudentInternal(message, ts) {
+  const secret = String(process.env.OPEN_SES_APP_SECRET || '').trim()
+  if (!secret) return ''
+  try {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle
+    if (!subtle) return ''
+    const encoder = new TextEncoder()
+    const key = await subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const mac = await subtle.sign('HMAC', key, encoder.encode(String(message) + '|' + String(ts)))
+    return Array.from(new Uint8Array(mac))
+      .map(function (b) {
+        return b.toString(16).padStart(2, '0')
+      })
+      .join('')
+  } catch (error) {
+    return ''
+  }
+}
+
+/** 调用 student-api 内部处理通道（带签名；返回 null 表示调用失败或未配置） */
+async function callStudentPaperInternal(action, payload, signMessage, waitMs) {
+  const ts = Date.now()
+  const sig = await signStudentInternal(signMessage, ts)
+  if (!sig) return null
+  const origins = []
+  ;[process.env.OPEN_SES_DEV_ORIGIN, process.env.OPEN_SES_PROD_ORIGIN].forEach(function (origin) {
+    const text = asString(origin, '').trim().replace(/\/+$/, '')
+    if (text && /^https?:\/\//i.test(text) && origins.indexOf(text) === -1) origins.push(text)
+  })
+  const budget = Number(waitMs) > 0 ? Math.floor(Number(waitMs)) : 12000
+  // 单次视觉调用最长 15s（方向）/12s（归属）+方向复核 5s，一页最坏约 32s；再留出网络与落库余量，
+  // 但整体必须短于 api 函数 60s 时限，避免外层被平台掐断后前端只拿到网络错误。
+  const clientBudget = Math.min(52000, budget + 33000)
+  const startedAtCall = Date.now()
+  for (let i = 0; i < origins.length; i += 1) {
+    const remaining = clientBudget - (Date.now() - startedAtCall)
+    if (remaining <= 1500) break
+    const controller = new AbortController()
+    const timer = setTimeout(function () { controller.abort() }, remaining)
+    try {
+      const response = await fetch(origins[i] + '/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: action,
+          payload: Object.assign({ ts: ts, sig: sig, wait_ms: budget }, payload || {})
+        }),
+        signal: controller.signal
+      })
+      const text = await response.text()
+      if (!response.ok) continue
+      let body = null
+      try {
+        body = JSON.parse(text)
+      } catch (error) {
+        body = null
+      }
+      if (body && body.ok) return body.data || null
+    } catch (error) {
+      /* 尝试下一个来源地址 */
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return null
+}
+
+/** 教师侧触发指定整卷的后台处理：以 OPEN_SES_APP_SECRET 做 HMAC 签名调用 student-api 内部通道 */
+async function kickStudentPaperProcessing(parentId, waitMs) {
+  const id = asString(parentId, '').trim()
+  if (!id) return null
+  return callStudentPaperInternal('paper.processing.kick', { paper_submission_id: id }, id, waitMs)
+}
+
+/** 教师/管理员列表触发后台队列处理一批（受并发上限约束）：签名消息为 'queue' */
+async function kickStudentPaperQueue(waitMs) {
+  return callStudentPaperInternal('paper.processing.queue', {}, 'queue', waitMs)
+}
+
+/**
+ * 收集整卷后台处理失败记录（管理员看全部；老师按 teacher_scopes 范围过滤）。
+ * 失败状态落在父提交 data.auto_processing（status='failed'），供管理端/老师端提示与重试。
+ */
+async function collectPaperProcessingFailures(scope) {
+  const rows = await queryAll('submissions').catch(function () {
+    return []
+  })
+  const list = []
+  for (let i = 0; i < rows.length; i += 1) {
+    const row = rows[i]
+    const d = isPlainObject(row && row.data) ? row.data : {}
+    if (d.is_deleted === true) continue
+    if (!paperSubmissionLib.isPaperSubmissionData(d)) continue
+    if (asString(d.state, '') !== 'queued_initial' || d.split_done === true) continue
+    const auto = isPlainObject(d.auto_processing) ? d.auto_processing : {}
+    if (asString(auto.status, '') !== 'failed') continue
+    const classId = asString(d.class_id, '').trim()
+    if (scope && Array.isArray(scope.classIds) && scope.enforced && scope.classIds.indexOf(classId) === -1) continue
+    list.push({
+      submission_id: row.id,
+      paper_id: asString(d.paper_id, ''),
+      paper_title: asString(d.paper_title, ''),
+      student_uid: asString(d.student_uid, ''),
+      student_name: asString(d.student_name, ''),
+      student_no: asString(d.student_no, ''),
+      class_id: classId,
+      page_count: Number(auto.total_pages) || Number(d.page_count) || 0,
+      done_pages: Number(auto.done_pages) || 0,
+      error: asString(auto.error, '') || '后台处理失败',
+      attempts: Number(auto.attempts) || 0,
+      failed_at: asString(auto.failed_at || auto.updated_at, ''),
+      submitted_at: asString(d.submitted_at, '')
+    })
+  }
+  list.sort(function (a, b) {
+    return String(b.failed_at || '').localeCompare(String(a.failed_at || ''))
+  })
+  return list
+}
+
+/**
+ * 老师/管理员：调整某道整卷切片题的切片顺序（例如模型给出的两页顺序相反）。
+ * 只改 derived 页的 page_no/slice_order 与子提交 page_ids；不影响 OCR 文本与审核内容。
+ */
+async function handlePaperSliceReorder(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
+  const actor = auth.actor
+  const role = auth.role
+  const submissionId = asString(payload && payload.submission_id, '').trim()
+  if (!submissionId) return fail('BAD_ARGUMENT', '缺少 submission_id')
+  const rawIds = Array.isArray(payload && payload.page_ids) ? payload.page_ids : []
+  const pageIds = []
+  const seen = {}
+  rawIds.forEach(function (item) {
+    const id = asString(item, '').trim()
+    if (!id || seen[id]) return
+    seen[id] = true
+    pageIds.push(id)
+  })
+  if (!pageIds.length) return fail('BAD_ARGUMENT', '缺少 page_ids')
+  const childRow = await getById('submissions', submissionId)
+  if (!childRow) return fail('SUBMISSION_NOT_FOUND', '提交记录不存在', { submission_id: submissionId })
+  const cd = isPlainObject(childRow.data) ? childRow.data : {}
+  if (cd.is_deleted === true || !paperSubmissionLib.isPaperChildData(cd)) {
+    return fail('NOT_PAPER_SUBMISSION', '只能调整整卷切分子提交的切片顺序', { submission_id: submissionId })
+  }
+  const classId = asString(cd.class_id, '').trim()
+  const scopeErr = await teacherClassScopeError(actor, role, classId)
+  if (scopeErr) return fail(scopeErr.code, scopeErr.message, scopeErr.detail)
+  const pageRows = await queryAll('submission_pages', function (q) {
+    return q.eq('data->>submission_id', submissionId)
+  }).catch(function () {
+    return []
+  })
+  const live = (Array.isArray(pageRows) ? pageRows : []).filter(function (row) {
+    const d = isPlainObject(row && row.data) ? row.data : {}
+    return d.is_deleted !== true && d.page_role === paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED
+  })
+  if (live.length !== pageIds.length || live.some(function (row) { return !seen[row.id] })) {
+    return fail('PAGE_ORDER_INVALID', '切片列表已变化，请刷新后重试', {
+      submission_id: submissionId,
+      page_ids: pageIds
+    })
+  }
+  const at = nowIso()
+  for (let i = 0; i < pageIds.length; i += 1) {
+    const patched = await patchData('submission_pages', pageIds[i], function (data) {
+      return Object.assign({}, data, { page_no: i + 1, slice_order: i + 1, slice_order_at: at })
+    }).catch(function () {
+      return null
+    })
+    if (!patched || patched.ok === false) {
+      return fail('PAGE_ORDER_SAVE_FAILED', '保存切片顺序失败，请刷新后重试', { submission_id: submissionId })
+    }
+  }
+  const childPatched = await patchData('submissions', submissionId, function (data) {
+    return Object.assign({}, data, { page_ids: pageIds, page_count: pageIds.length, slice_order_at: at })
+  }).catch(function () {
+    return null
+  })
+  if (!childPatched || childPatched.ok === false) {
+    return fail('PAGE_ORDER_SAVE_FAILED', '保存切片顺序失败，请刷新后重试', { submission_id: submissionId })
+  }
+  await writeAudit(actor, 'paper.slice.reorder', {
+    submission_id: submissionId,
+    question_id: asString(cd.question_id, ''),
+    page_ids: pageIds
+  })
+  return ok({ submission_id: submissionId, page_ids: pageIds, count: pageIds.length })
+}
+
+/**
+ * 管理员：清理整卷提交的「切片与 OCR 识别文字」并自动重新切分。
+ * 不会删除学员的整卷提交与原始作答图片：只软删除逐题切片子提交、派生切片页、审核记录，
+ * 清空子提交上的 OCR 转写文字（answer_text），重置父提交切分状态后由后台按新规则重新判方向并切分。
+ * 仅管理员可操作；不物理删除数据库行，保留来源图片。
+ */
+async function handlePaperSubmissionDelete(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN])
+  const actor = auth.actor
+  const rawId = asString(payload && (payload.submission_id || payload.paper_submission_id), '').trim()
+  if (!rawId) return fail('BAD_ARGUMENT', '缺少 submission_id')
+  const row = await getById('submissions', rawId)
+  if (!row) return fail('SUBMISSION_NOT_FOUND', '提交记录不存在', { submission_id: rawId })
+  const d = isPlainObject(row.data) ? row.data : {}
+  let parentId = ''
+  if (paperSubmissionLib.isPaperSubmissionData(d)) parentId = row.id
+  else if (asString(d.paper_submission_id, '').trim()) parentId = asString(d.paper_submission_id, '').trim()
+  else {
+    return fail('NOT_PAPER_SUBMISSION', '只能清理整卷提交（或其逐题切片）', { submission_id: rawId })
+  }
+  const parentRow = parentId === row.id ? row : await getById('submissions', parentId)
+  if (!parentRow) return fail('SUBMISSION_NOT_FOUND', '整卷提交不存在', { submission_id: parentId })
+  const parentData = isPlainObject(parentRow.data) ? parentRow.data : {}
+  if (!paperSubmissionLib.isPaperSubmissionData(parentData)) {
+    return fail('NOT_PAPER_SUBMISSION', '该记录不是整卷提交', { submission_id: parentId })
+  }
+  if (parentData.is_deleted === true) {
+    return fail('SUBMISSION_DELETED', '该整卷提交已不存在（已被删除），无法清理切片', { submission_id: parentId })
+  }
+  const at = nowIso()
+  const children = await queryAll('submissions', function (q) {
+    return q.eq('data->>paper_submission_id', parentId)
+  }).catch(function () {
+    return []
+  })
+  const childRows = (Array.isArray(children) ? children : []).filter(function (childRow) {
+    const cd = isPlainObject(childRow && childRow.data) ? childRow.data : {}
+    return cd.is_deleted !== true
+  })
+  const childIds = childRows.map(function (childRow) { return String(childRow.id || '') }).filter(Boolean)
+  const markDeleted = async function (logical, id, extra) {
+    const patched = await patchData(logical, id, function (data) {
+      return Object.assign({}, data, { is_deleted: true, deleted_at: at, deleted_by: actor.uid }, extra || {})
+    }).catch(function () {
+      return null
+    })
+    return Boolean(patched && patched.ok !== false)
+  }
+  let removedChildren = 0
+  for (let i = 0; i < childIds.length; i += 1) {
+    // 软删除逐题子提交（连同其上的 OCR 转写 answer_text、作答文本与批改状态一并作废）
+    if (
+      await markDeleted('submissions', childIds[i], {
+        deleted_reason: 'admin_clear_paper_slices',
+        answer_text: '',
+        answer_length: 0
+      })
+    ) {
+      removedChildren += 1
+    } else {
+      return fail('PAPER_DELETE_FAILED', '清理逐题切片提交失败，请重试', { submission_id: parentId })
+    }
+  }
+  // 只删除派生切片页（page_role=derived）；学员上传的原图页（page_role=source）保留
+  let removedPages = 0
+  const allPages = await queryAll('submission_pages', function (q) {
+    return q.eq('data->>paper_submission_id', parentId)
+  }).catch(function () {
+    return []
+  })
+  const derivedPages = (Array.isArray(allPages) ? allPages : []).filter(function (page) {
+    const pd = isPlainObject(page && page.data) ? page.data : {}
+    if (pd.is_deleted === true) return false
+    if (pd.page_role === paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED) return true
+    return childIds.indexOf(String(pd.submission_id || '')) !== -1
+  })
+  for (let k = 0; k < derivedPages.length; k += 1) {
+    const page = derivedPages[k]
+    if (await markDeleted('submission_pages', page.id, { deleted_reason: 'admin_clear_paper_slices' })) removedPages += 1
+    else return fail('PAPER_DELETE_FAILED', '清理切片图片失败，请重试', { submission_id: parentId })
+  }
+  // 审核记录随切片一起作废（保留原图与父提交）
+  let removedReviews = 0
+  for (let i = 0; i < childIds.length; i += 1) {
+    const reviews = await query('reviews', function (q) {
+      return q.eq('data->>submission_id', childIds[i]).limit(50)
+    }).catch(function () {
+      return []
+    })
+    for (let k = 0; k < reviews.length; k += 1) {
+      const review = reviews[k]
+      const rd = isPlainObject(review && review.data) ? review.data : {}
+      if (rd.is_deleted === true) continue
+      if (await markDeleted('reviews', review.id, { deleted_reason: 'admin_clear_paper_slices' })) removedReviews += 1
+    }
+  }
+  // 父提交保留：清空切分结果与 OCR 文本相关字段，回到「待后台处理」状态以便按新规则重新切分
+  const sourceCount = (Array.isArray(allPages) ? allPages : []).filter(function (page) {
+    const pd = isPlainObject(page && page.data) ? page.data : {}
+    return pd.is_deleted !== true && pd.page_role !== paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED &&
+      String(pd.submission_id || '') === parentId
+  }).length
+  const resetParent = await patchData('submissions', parentId, function (data) {
+    const next = Object.assign({}, data, {
+      split_done: false,
+      queue_active: true,
+      child_submission_ids: [],
+      question_splits: [],
+      page_assignments: [],
+      answer_text: '',
+      answer_length: 0,
+      final_score: null,
+      final_max_score: null,
+      paper_reviewed_count: 0,
+      paper_all_reviewed: false,
+      state: 'queued_initial',
+      auto_processing: {
+        status: 'queued',
+        queued_at: at,
+        updated_at: at,
+        total_pages: Number(sourceCount) || Number(data.page_count) || 0,
+        done_pages: 0,
+        attempts: 0,
+        note: '管理员清理切片与 OCR 文字：保留原图，按新规则重新判方向并切分'
+      }
+    })
+    delete next.is_deleted
+    delete next.deleted_at
+    delete next.deleted_by
+    return next
+  }).catch(function () {
+    return null
+  })
+  if (!resetParent || resetParent.ok === false) {
+    return fail('PAPER_DELETE_FAILED', '重置整卷切分状态失败，请重试', { submission_id: parentId })
+  }
+  // 立即触发后台重新切分（不删除原图；只重新判方向/识别题目并切分）
+  const reprocess = await callStudentPaperInternal(
+    'paper.processing.kick',
+    { paper_submission_id: parentId, reset_attempts: true, resplit: true },
+    parentId,
+    12000
+  ).catch(function () {
+    return null
+  })
+  await writeAudit(actor, 'paper.submission.delete', {
+    submission_id: parentId,
+    paper_id: asString(parentData.paper_id, ''),
+    student_uid: asString(parentData.student_uid, ''),
+    kept_source_pages: sourceCount,
+    removed_children: removedChildren,
+    removed_pages: removedPages,
+    removed_reviews: removedReviews,
+    reprocess_started: Boolean(reprocess),
+    reprocess_done: Boolean(reprocess && reprocess.done === true)
+  })
+  return ok({
+    submission_id: parentId,
+    deleted: false,
+    cleared_slices: true,
+    kept_source_pages: sourceCount,
+    removed_children: removedChildren,
+    removed_pages: removedPages,
+    removed_reviews: removedReviews,
+    reprocess_started: Boolean(reprocess),
+    reprocess_done: Boolean(reprocess && reprocess.done === true)
+  })
+}
+
+/**
+ * 管理员：恢复被「旧版删除整卷提交」误删的整卷提交（is_deleted 仅软删标记，未物理删除）。
+ * 旧版 v0.1.198 的删除会软删父提交、来源原图页、子提交与审核记录；本接口按 deleted_reason
+ * 'admin_delete_paper_submission' 找回整卷父提交与来源原图页，清空软删标记并重新进入后台切分；
+ * 旧的子提交/派生切片/审核记录保持作废（避免与新切分生成的子提交重复）。
+ * 不传 submission_id 时恢复全部该类误删记录；重复调用幂等。
+ */
+async function handlePaperSubmissionRestore(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN])
+  const actor = auth.actor
+  const rawId = asString(payload && (payload.submission_id || payload.paper_submission_id), '').trim()
+  const at = nowIso()
+  const deleted = await queryAll('submissions', function (q) {
+    return q.eq('data->>deleted_reason', 'admin_delete_paper_submission')
+  }).catch(function () {
+    return []
+  })
+  let targets = (Array.isArray(deleted) ? deleted : []).filter(function (row) {
+    const d = isPlainObject(row && row.data) ? row.data : {}
+    return d.is_deleted === true && paperSubmissionLib.isPaperSubmissionData(d)
+  })
+  if (rawId) {
+    targets = targets.filter(function (row) {
+      return String(row.id || '') === rawId || String((row.data && row.data.id) || '') === rawId
+    })
+    if (!targets.length) {
+      const existing = await getById('submissions', rawId)
+      const existingData = isPlainObject(existing && existing.data) ? existing.data : {}
+      if (!existing) return fail('SUBMISSION_NOT_FOUND', '提交记录不存在', { submission_id: rawId })
+      if (existingData.is_deleted !== true) {
+        return ok({ submission_id: rawId, restored: false, already: true, restored_pages: 0, reprocess_started: false })
+      }
+      if (existingData.deleted_reason !== 'admin_delete_paper_submission') {
+        return fail('SUBMISSION_NOT_RESTORABLE', '该提交不是被旧版管理员删除整卷误删的记录，无法恢复', { submission_id: rawId })
+      }
+      if (!paperSubmissionLib.isPaperSubmissionData(existingData)) {
+        return fail('NOT_PAPER_SUBMISSION', '只能恢复整卷提交（不是逐题切片）', { submission_id: rawId })
+      }
+      targets = [existing]
+    }
+  }
+  const clearDeleted = async function (logical, id) {
+    const patched = await patchData(logical, id, function (data) {
+      const next = Object.assign({}, data)
+      delete next.is_deleted
+      delete next.deleted_at
+      delete next.deleted_by
+      delete next.deleted_reason
+      delete next.deleted_by_role
+      return next
+    }).catch(function () {
+      return null
+    })
+    return Boolean(patched && patched.ok !== false)
+  }
+  const restored = []
+  let restoredPages = 0
+  for (let i = 0; i < targets.length; i += 1) {
+    const row = targets[i]
+    const parentId = String(row.id || '')
+    if (!parentId) continue
+    const restoredParent = await patchData('submissions', parentId, function (data) {
+      const next = Object.assign({}, data)
+      delete next.is_deleted
+      delete next.deleted_at
+      delete next.deleted_by
+      delete next.deleted_reason
+      delete next.deleted_by_role
+      next.split_done = false
+      next.queue_active = true
+      next.child_submission_ids = []
+      next.question_splits = []
+      next.page_assignments = []
+      next.answer_text = ''
+      next.answer_length = 0
+      next.final_score = null
+      next.final_max_score = null
+      next.paper_reviewed_count = 0
+      next.paper_all_reviewed = false
+      next.state = 'queued_initial'
+      next.auto_processing = {
+        status: 'queued',
+        queued_at: at,
+        updated_at: at,
+        total_pages: Number(data.page_count) || 0,
+        done_pages: 0,
+        attempts: 0,
+        note: '管理员恢复误删的整卷提交：保留原图，重新判方向并切分'
+      }
+      return next
+    }).catch(function () {
+      return null
+    })
+    if (!restoredParent || restoredParent.ok === false) {
+      return fail('PAPER_RESTORE_FAILED', '恢复整卷提交失败，请重试', { submission_id: parentId })
+    }
+    // 恢复该整卷父提交下被软删的来源原图页（划分子提交的派生页保持作废）
+    const pages = await queryAll('submission_pages', function (q) {
+      return q.eq('data->>submission_id', parentId)
+    }).catch(function () {
+      return []
+    })
+    let pagesOk = 0
+    const livePages = (Array.isArray(pages) ? pages : []).filter(function (page) {
+      const pd = isPlainObject(page && page.data) ? page.data : {}
+      if (pd.is_deleted !== true) return true
+      return pd.deleted_reason === 'admin_delete_paper_submission' && pd.page_role !== paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED
+    })
+    for (let k = 0; k < livePages.length; k += 1) {
+      const page = livePages[k]
+      const pd = isPlainObject(page && page.data) ? page.data : {}
+      if (pd.is_deleted === true) {
+        if (await clearDeleted('submission_pages', page.id)) {
+          pagesOk += 1
+          restoredPages += 1
+        }
+      }
+    }
+    const reprocess = await callStudentPaperInternal(
+      'paper.processing.kick',
+      { paper_submission_id: parentId, reset_attempts: true, resplit: true },
+      parentId,
+      12000
+    ).catch(function () {
+      return null
+    })
+    restored.push({
+      submission_id: parentId,
+      restored: true,
+      restored_pages: pagesOk,
+      reprocess_started: Boolean(reprocess),
+      reprocess_done: Boolean(reprocess && reprocess.done === true)
+    })
+    await writeAudit(actor, 'paper.submission.restore', {
+      submission_id: parentId,
+      paper_id: asString((row.data && row.data.paper_id) || '', ''),
+      student_uid: asString((row.data && row.data.student_uid) || '', ''),
+      restored_pages: pagesOk,
+      reprocess_started: Boolean(reprocess),
+      reprocess_done: Boolean(reprocess && reprocess.done === true)
+    })
+  }
+  if (rawId && restored.length) {
+    const first = restored[0]
+    return ok(Object.assign({ restored_total: restored.length, restored_pages: restoredPages, items: restored }, first))
+  }
+  return ok({ restored_total: restored.length, restored_pages: restoredPages, items: restored })
+}
+
+/** 管理端/老师端：查看整卷后台处理失败列表（仅员工） */
+async function handlePaperProcessingIssues(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
+  const actor = auth.actor
+  const role = auth.role
+  const ctx = { role: role, kind: 'staff', actor: actor, actor_uid: actor.uid, uid: actor.uid }
+  const scope = await visibleClassIdsFor(ctx)
+  const failures = await collectPaperProcessingFailures(scope)
+  return ok({
+    role: role,
+    failures: failures,
+    total: failures.length,
+    scope_enforced: Boolean(scope && scope.enforced),
+    generated_at: nowIso()
+  })
+}
+
+/** 管理端/老师端：重试整卷后台处理（重置失败次数并由服务端重新推进一段） */
+async function handlePaperProcessingRetry(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
+  const actor = auth.actor
+  const role = auth.role
+  const submissionId = asString(payload && payload.submission_id, '').trim()
+  const resplit = Boolean(payload && payload.resplit === true)
+  if (!submissionId) return fail('BAD_ARGUMENT', '缺少 submission_id')
+  const row = await getById('submissions', submissionId)
+  if (!row) return fail('SUBMISSION_NOT_FOUND', '提交记录不存在', { submission_id: submissionId })
+  const d = isPlainObject(row.data) ? row.data : {}
+  if (d.is_deleted === true || !paperSubmissionLib.isPaperSubmissionData(d)) {
+    return fail('NOT_PAPER_SUBMISSION', '该提交不是整卷提交', { submission_id: submissionId })
+  }
+  if (d.split_done === true && !resplit) {
+    return ok({ submission_id: submissionId, started: false, done: true, state: asString(d.state, '') })
+  }
+  if (asString(d.state, '') !== 'queued_initial') {
+    return fail('SUBMISSION_NOT_SUBMITTED', '该整卷尚未提交，无法后台处理', {
+      submission_id: submissionId,
+      state: asString(d.state, '')
+    })
+  }
+  const classId = asString(d.class_id, '').trim()
+  const scopeErr = await teacherClassScopeError(actor, role, classId)
+  if (scopeErr) return fail(scopeErr.code, scopeErr.message, scopeErr.detail)
+  const retried = await callStudentPaperInternal(
+    'paper.processing.kick',
+    { paper_submission_id: submissionId, reset_attempts: true, resplit: resplit },
+    submissionId,
+    12000
+  )
+  if (!retried) {
+    return fail('PAPER_RETRY_FAILED', '无法连接后台处理服务，请稍后重试', { submission_id: submissionId })
+  }
+  if (retried.ok === false) {
+    return fail(asString(retried.code, '') || 'PAPER_RETRY_FAILED', asString(retried.error, '') || '后台处理失败，请稍后重试', {
+      submission_id: submissionId,
+      detail: retried.detail || null
+    })
+  }
+  await writeAudit(actor, resplit ? 'paper.processing.resplit' : 'paper.processing.retry', {
+    submission_id: submissionId,
+    paper_id: asString(d.paper_id, ''),
+    result_done: retried.done === true,
+    result_error: asString(retried.error, '').slice(0, 120)
+  })
+  return ok(
+    Object.assign({ submission_id: submissionId, started: true, retried: true, resplit: resplit }, retried, {
+      submission_id: submissionId,
+      started: true,
+      retried: true,
+      resplit: resplit
+    })
+  )
+}
+
 async function handlePaperSubmissionGet(payload) {
   const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
   const actor = auth.actor
@@ -2361,6 +2966,22 @@ async function handlePaperSubmissionGet(payload) {
     if (scopeErr) return fail(scopeErr.code, scopeErr.message, scopeErr.detail)
   }
 
+  // 老师/管理员查看整卷提交时，若后台处理尚未完成（学员关闭页面/函数中断导致停在处理中），
+  // 由服务端代为推进一段（最多约 12 秒）；推进完成后本次读取即可看到切片。
+  if (
+    parentId === row.id &&
+    String(parentData.state || '') === 'queued_initial' &&
+    parentData.split_done !== true &&
+    parentData.is_deleted !== true
+  ) {
+    const kicked = await kickStudentPaperProcessing(parentId, 10000).catch(function () {
+      return null
+    })
+    if (kicked && kicked.done !== true && !kicked.ok) {
+      // 推进失败（例如未配置视觉模型）：不阻断读取，失败原因已写回父提交 auto_processing
+    }
+  }
+
   const paperRow = paperId
     ? await getById('papers', paperId).catch(function () {
         return null
@@ -2369,8 +2990,8 @@ async function handlePaperSubmissionGet(payload) {
   const paperData = isPlainObject(paperRow && paperRow.data) ? paperRow.data : {}
 
   const rawQuestions = paperId
-    ? await query('questions', function (q) {
-        return q.eq('data->>paper_id', paperId).limit(MAX_LIMIT)
+    ? await queryAll('questions', function (q) {
+        return q.eq('data->>paper_id', paperId)
       }).catch(function () {
         return []
       })
@@ -2382,8 +3003,9 @@ async function handlePaperSubmissionGet(payload) {
     })
   )
 
-  const childRows = await query('submissions', function (q) {
-    return q.eq('data->>paper_submission_id', parentId).limit(100)
+  // 分页读取全部子提交再过滤软删除/非切片：多次重切会累积大量已软删子提交，固定 limit 会把当前子提交挤出
+  const childRows = await queryAll('submissions', function (q) {
+    return q.eq('data->>paper_submission_id', parentId)
   }).catch(function () {
     return []
   })
@@ -2421,15 +3043,21 @@ async function handlePaperSubmissionGet(payload) {
     }
     submittedCount += 1
     const cd = isPlainObject(childRow.data) ? childRow.data : {}
-    const pages = await query('submission_pages', function (q) {
-      return q.eq('data->>submission_id', childRow.id).order('data->>page_no', { ascending: true }).limit(20)
+    const pages = await queryAll('submission_pages', function (q) {
+      return q.eq('data->>submission_id', childRow.id)
     }).catch(function () {
       return []
     })
-    const livePages = asArray(pages).filter(function (row) {
-      const d = isPlainObject(row && row.data) ? row.data : {}
-      return d.is_deleted !== true
-    })
+    const livePages = asArray(pages)
+      .filter(function (row) {
+        const d = isPlainObject(row && row.data) ? row.data : {}
+        return d.is_deleted !== true
+      })
+      .sort(function (a, b) {
+        const da = isPlainObject(a && a.data) ? a.data : {}
+        const db2 = isPlainObject(b && b.data) ? b.data : {}
+        return (Number(da.page_no) || 0) - (Number(db2.page_no) || 0) || String(a.id || '').localeCompare(String(b.id || ''))
+      })
     item.pages = projectList(livePages).map(stripPageImage)
 
     const reviewRows = await query('reviews', function (q) {
@@ -2516,24 +3144,53 @@ async function handlePaperSubmissionGet(payload) {
   })
 }
 
-async function countSubmissionsByState(baseFilter) {
-  const rows = await query('submissions', function (q) {
-    return q.limit(MAX_LIMIT)
-  }).catch(function () {
+/**
+ * 统计口径（v0.1.183）：全量分页读取 submissions 后：
+ * - 过滤软删除（is_deleted === true）的记录；
+ * - 整卷提交只按父提交计 1 份：逐题切分子提交（带 paper_submission_id）不重复计数；
+ * - 只有确实是「整卷父提交」或「普通单题提交」的有效记录才进入统计。
+ */
+async function listAllSubmissions() {
+  try {
+    return await queryAll('submissions')
+  } catch (error) {
     return []
-  })
+  }
+}
 
+function isEffectiveSubmissionRow(row) {
+  const data = isPlainObject(row && row.data) ? row.data : {}
+  if (data.is_deleted === true) return false
+  if (asString(data.paper_submission_id, '').trim()) return false
+  return true
+}
+
+function buildStateCounts(rows, baseFilter) {
   const out = {}
   for (let i = 0; i < STATES.length; i += 1) out[STATES[i]] = 0
-
+  let counted = 0
   for (let i = 0; i < rows.length; i += 1) {
+    if (!isEffectiveSubmissionRow(rows[i])) continue
     const data = isPlainObject(rows[i].data) ? rows[i].data : {}
     if (baseFilter && asString(data.student_uid, '') !== baseFilter.student_uid) continue
     const state = asString(data.state, '')
     if (out[state] !== undefined) out[state] += 1
+    counted += 1
   }
+  return { by_state: out, counted: counted }
+}
 
-  return { by_state: out, sampled: rows.length >= MAX_LIMIT, sample_size: rows.length }
+async function countSubmissionsByState(baseFilter) {
+  const rows = await listAllSubmissions()
+  const counted = buildStateCounts(rows, baseFilter)
+  // queryAll 最多翻 50 页 × 200 条；达到上限时标记 sampled，提示统计可能被截断
+  const sampled = rows.length >= MAX_LIMIT * 50
+  return {
+    by_state: counted.by_state,
+    counted: counted.counted,
+    sampled: sampled,
+    sample_size: rows.length
+  }
 }
 
 async function averageReviewSeconds() {
@@ -2627,6 +3284,7 @@ async function statsForTeacher(uid) {
     by_state: byState.by_state,
     avg_review_seconds: duration.seconds,
     avg_review_samples: duration.samples,
+    counting_note: '已排除软删除记录；整卷提交按父提交计 1 份（逐题切片不重复计数）',
     sampled: byState.sampled,
     sample_size: byState.sample_size,
     generated_at: nowIso()
@@ -2634,19 +3292,15 @@ async function statsForTeacher(uid) {
 }
 
 async function statsForAdmin() {
-  const byState = await countSubmissionsByState(null)
+  const rows = await listAllSubmissions()
+  const counted = buildStateCounts(rows, null)
 
   let total = 0
-  for (let i = 0; i < STATES.length; i += 1) total += byState.by_state[STATES[i]] || 0
-
-  const rows = await query('submissions', function (q) {
-    return q.limit(MAX_LIMIT)
-  }).catch(function () {
-    return []
-  })
+  for (let i = 0; i < STATES.length; i += 1) total += counted.by_state[STATES[i]] || 0
 
   const classMap = {}
   for (let i = 0; i < rows.length; i += 1) {
+    if (!isEffectiveSubmissionRow(rows[i])) continue
     const data = isPlainObject(rows[i].data) ? rows[i].data : {}
     const cid = asString(data.class_id, '').trim() || '(未分班)'
     if (!classMap[cid]) classMap[cid] = { class_id: cid, total: 0, by_state: {} }
@@ -2661,17 +3315,21 @@ async function statsForAdmin() {
   byClass.sort(function (a, b) {
     return b.total - a.total
   })
+  const sampled = rows.length >= MAX_LIMIT * 50
 
   return ok({
     role: ROLES.ADMIN,
     scope: 'global',
     scope_enforced: false,
     scope_note: '管理员为全局视角，按设计不做班级过滤',
-    by_state: byState.by_state,
+    counting_note: '已排除软删除记录；整卷提交按父提交计 1 份（逐题切片不重复计数）',
+    by_state: counted.by_state,
     total: total,
     by_class: byClass,
-    by_class_sampled: rows.length >= MAX_LIMIT,
+    sampled: sampled,
+    by_class_sampled: sampled,
     by_class_sample_size: rows.length,
+    sample_size: rows.length,
     generated_at: nowIso()
   })
 }
@@ -2711,6 +3369,11 @@ async function statsForAdmin() {
     computeDiff,
     syncPaperParentRollup,
     handlePaperSubmissionGet,
+    handlePaperProcessingIssues,
+    handlePaperProcessingRetry,
+    handlePaperSubmissionDelete,
+    handlePaperSubmissionRestore,
+    handlePaperSliceReorder,
     countSubmissionsByState,
     averageReviewSeconds,
     statsForStudent,

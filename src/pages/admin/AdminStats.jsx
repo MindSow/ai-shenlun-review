@@ -5,7 +5,7 @@
  * 不引入任何图表库，也不在前端重算后端已给的计数。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, Progress, Space, Tag } from 'antd'
+import { Alert, Button, Card, Progress, Space, Tag } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -118,6 +118,22 @@ export default function AdminStats({ route, me, onNavigate }) {
       ) : null}
 
       {state.loading && !data ? <LoadingBlock message="正在加载统计数据…" /> : null}
+
+      {data && data.sampled ? (
+        <Alert
+          style={{ marginBottom: 12 }}
+          type="warning"
+          showIcon
+          message="数据量超过统计上限，当前计数可能不完整"
+          description={`本次仅统计了 ${Number(data.sample_size) || 0} 条记录；请缩小范围或联系管理员排查。`}
+        />
+      ) : null}
+
+      {data && data.counting_note ? (
+        <div className="muted" style={{ marginBottom: 10 }}>
+          统计口径：{data.counting_note}
+        </div>
+      ) : null}
 
       {empty ? (
         <EmptyState

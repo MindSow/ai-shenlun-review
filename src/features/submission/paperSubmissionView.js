@@ -172,6 +172,61 @@ export function splitsPayload(pages, splitMap) {
  * 校验切分完整性：每张图都必须指定所属题目，且题目必须属于本卷已发布题。
  * @returns {{ok:boolean, missing:string[], invalid:string[], assignedCount:number}}
  */
+/**
+ * 作答切片展示顺序比较器（纯函数，前后端展示共用同一阅读顺序）：
+ * 1) 跨页按来源整卷页号（source_page_no，缺省 page_no）升序；
+ * 2) 同一来源页多块切片：上下关系（纵向重叠 ≤ 较矮块 50%）按 y 从上到下；
+ *    左右并排（纵向大面积重叠）按 x 从左到右；
+ * 3) 最后按切片页号 page_no、id 稳定排序。
+ */
+export function compareAnswerPages(a, b) {
+  const left = a && typeof a === 'object' ? a : {}
+  const right = b && typeof b === 'object' ? b : {}
+  // 老师手动调整过顺序（slice_order）优先
+  const sa = Number(left.slice_order)
+  const sb = Number(right.slice_order)
+  const hasSa = Number.isFinite(sa) && sa > 0
+  const hasSb = Number.isFinite(sb) && sb > 0
+  if (hasSa && hasSb && sa !== sb) return sa - sb
+  const orderOf = (page) => {
+    const src = Number(page.source_page_no)
+    if (Number.isFinite(src) && src > 0) return src
+    const no = Number(page.page_no)
+    return Number.isFinite(no) && no > 0 ? no : 0
+  }
+  const oa = orderOf(left)
+  const ob = orderOf(right)
+  if (oa !== ob) return oa - ob
+  const crop = (page) => (page && page.crop && typeof page.crop === 'object' ? page.crop : null)
+  const ca = crop(left)
+  const cb = crop(right)
+  const num = (v, fallback) => (Number.isFinite(Number(v)) ? Number(v) : fallback)
+  if (ca && cb) {
+    const ay = num(ca.y, 0)
+    const by = num(cb.y, 0)
+    const ax = num(ca.x, 0)
+    const bx = num(cb.x, 0)
+    const ah = Math.max(1e-6, num(ca.height, 1))
+    const bh = Math.max(1e-6, num(cb.height, 1))
+    const overlap = Math.min(ay + ah, by + bh) - Math.max(ay, by)
+    if (overlap / Math.min(ah, bh) > 0.5) {
+      if (ax !== bx) return ax - bx
+    } else if (ay !== by) {
+      return ay - by
+    }
+    if (ax !== bx) return ax - bx
+    if (ay !== by) return ay - by
+  } else if (ca && !cb) {
+    return -1
+  } else if (!ca && cb) {
+    return 1
+  }
+  const na = Number(left.page_no) || 0
+  const nb = Number(right.page_no) || 0
+  if (na !== nb) return na - nb
+  return String(left.id || left._id || left.page_id || '').localeCompare(String(right.id || right._id || right.page_id || ''))
+}
+
 export function validatePaperSplits(pages, splitMap, questions) {
   const pageList = Array.isArray(pages) ? pages.filter(Boolean) : []
   const qList = Array.isArray(questions) ? questions.filter(Boolean) : []
@@ -332,7 +387,7 @@ export function isPaperReportAnchor(submission, view) {
 }
 
 /* ------------------------------------------------------------------ */
-/* 一图多题 / 多图一题 / 按题裁切 / 旋转/裁剪去水印                         */
+/* 一图多题 / 多图一题 / 按题裁切 / 旋转/裁剪                                      */
 /* ------------------------------------------------------------------ */
 
 export const PAPER_PAGE_ROLE_SOURCE = 'paper_source'

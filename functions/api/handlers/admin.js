@@ -375,10 +375,16 @@ async function handleClassMembers(payload) {
     })
   }
 
-  const rows = await query('class_members', function (q) {
-    return q.eq('data->>class_id', classId).order('created_at', { ascending: true }).limit(MAX_LIMIT)
+  // 分页读取班级全部成员（不再固定 200 上限，班级人数增长后成员列表不会被截断）
+  const rows = (await queryAll('class_members', function (q) {
+    return q.eq('data->>class_id', classId)
   }).catch(function () {
     return []
+  })).sort(function (a, b) {
+    const ta = String(a.created_at || '')
+    const tb = String(b.created_at || '')
+    if (ta !== tb) return ta < tb ? -1 : 1
+    return String(a.id || '').localeCompare(String(b.id || ''))
   })
 
   return ok({
@@ -495,8 +501,11 @@ async function handleClassAddStudent(payload) {
   const classData = isPlainObject(codeResult.row && codeResult.row.data) ? codeResult.row.data : {}
 
   // 同班同姓名同后四位视为重复登记
-  const existing = await query('students', function (q) {
-    return q.eq('data->>class_id', classId).limit(MAX_LIMIT)
+  // 分页读取本班全部学员记录：人数超过单页上限后仍能检出同班同姓名同后四位重复登记
+  const existing = await queryAll('students', function (q) {
+    return q.eq('data->>class_id', classId)
+  }).catch(function () {
+    return []
   })
 
   const duplicate = existing.find(function (row) {

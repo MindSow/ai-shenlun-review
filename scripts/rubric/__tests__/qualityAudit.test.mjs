@@ -513,12 +513,10 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
     'src/pages/student/StudentSubmit.jsx',
     'src/pages/student/StudentAssignments.jsx',
     'src/pages/student/StudentPaperDetail.jsx',
-    'src/pages/student/StudentAnswerBox.jsx',
     'src/pages/student/StudentReports.jsx',
     'src/pages/ReportView.jsx',
     'src/components/PaperReports.jsx',
     'src/components/DraftQuestionEditor.jsx',
-    'src/components/ScorePanel.jsx',
     'src/components/AnnotationStage.jsx',
     'src/components/TaxonomyReference.jsx'
   ]
@@ -537,7 +535,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   for (const rel of [
     'src/pages/admin/AdminCleanPanel.jsx',
     'src/pages/student/StudentSubmit.jsx',
-    'src/pages/student/StudentAnswerBox.jsx'
+    'src/pages/student/StudentPaperSubmit.jsx'
   ]) {
     const source = read(rel)
     assert.match(source, /import \{[^}]*Upload[^}]*\} from 'antd'/, rel + ' 应使用 antd Upload')

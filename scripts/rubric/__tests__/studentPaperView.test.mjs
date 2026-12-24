@@ -94,7 +94,7 @@ test('无 paper_id 的历史作业归入「未归入试卷」，且可按地址�
 })
 
 test('学员「我的作业」按试卷维度列表，点击进入试卷详情路由', () => {
-  assert.match(APP, /import StudentPaperDetail from '\.\/pages\/student\/StudentPaperDetail\.jsx'/, '注册学员试卷详情页面')
+  assert.match(APP, /const StudentPaperDetail = lazyPage\(\(\) => import\('\.\/pages\/student\/StudentPaperDetail\.jsx'\)\)/, '注册学员试卷详情页面（按路由懒加载）')
   assert.match(
     APP,
     /pattern:\s*'#\/student\/paper\/:id'[\s\S]{0,160}studentArea:\s*true/,
@@ -112,18 +112,25 @@ test('学员「我的作业」按试卷维度列表，点击进入试卷详情�
   assert.ok(!/<(input|button|select|textarea|table)\b/.test(ASSIGNMENTS), '只用 antd 组件')
 })
 
-test('学员试卷详情：先展示给定资料，下面按题号排列各题并内嵌作答区', () => {
+test('学员试卷详情：先展示给定资料与题目，仅查看题目和提交记录（不显示逐题作答）', () => {
   assert.match(DETAIL, /import MaterialTabs from '\.\.\/\.\.\/components\/MaterialTabs\.jsx'/, '试卷详情引入材料标签组件')
-  assert.match(DETAIL, /import StudentAnswerBox from '\.\/StudentAnswerBox\.jsx'/, '试卷详情引入作答上传组件')
+  assert.match(DETAIL, /import StudentPaperSubmit from '\.\/StudentPaperSubmit\.jsx'/, '试卷详情引入整份提交面板')
+  assert.ok(!/StudentAnswerBox|StudentPaperSlice/.test(DETAIL), '不再引入/渲染逐题作答与切片组件')
   assert.match(DETAIL, /findStudentPaperGroup\(state\.items, paperKey\)/, '按地址键取本卷作业')
   const materialIdx = DETAIL.indexOf('className="student-paper__material"')
+  const submitIdx = DETAIL.indexOf('<StudentPaperSubmit')
+  const recordsIdx = DETAIL.indexOf('className="student-paper__records"')
   const questionIdx = DETAIL.indexOf('className="student-paper__question"')
   assert.ok(materialIdx > 0, '包含给定资料区块')
   assert.ok(questionIdx > materialIdx, '给定资料区块在各题之前（先材料后题目）')
+  assert.ok(submitIdx > questionIdx, '题目在各题之后是提交面板（先材料后题目再提交）')
+  assert.ok(recordsIdx > submitIdx, '提交记录在提交面板之后')
+  assert.ok(questionIdx < submitIdx && submitIdx < recordsIdx, '页面顺序：材料 → 题目 → 提交 → 提交记录')
   assert.match(DETAIL, /<MaterialTabs text=\{materialText\} \/>/, '给定资料用 MaterialTabs 展示')
   assert.match(DETAIL, /questions\.map\(\(item, index\) =>/, '按排序后的题序渲染各题')
   assert.match(DETAIL, /questionNo \|\| `第 \$\{index \+ 1\} 题`/, '每题展示题号')
-  assert.match(DETAIL, /<StudentAnswerBox[\s\S]{0,80}item=\{item\}/, '每题内嵌作答上传区')
+  assert.match(DETAIL, /提交记录/, '展示提交记录区块')
+  assert.match(DETAIL, /removePaperSubmission\(submissionId\)/, '提交记录支持删除')
   assert.match(DETAIL, /返回我的作业/, '提供返回作业列表入口')
   assert.ok(!/<(input|button|select|textarea|table)\b/.test(DETAIL), '只用 antd 组件')
   assert.ok(!/reference_answer/.test(DETAIL), '学员端不得引用参考答案字段')

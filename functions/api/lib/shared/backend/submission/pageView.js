@@ -36,6 +36,7 @@ function stripPageImage(page) {
   const out = Object.assign({}, page)
   const hasImage = pageHasImage(out, out)
   delete out.image_data
+  delete out.original_image_data
   out.has_image = hasImage
   return out
 }
@@ -48,6 +49,7 @@ function pageForView(page) {
   const out = Object.assign({}, src)
   delete out.data
   delete out.image_data
+  delete out.original_image_data
   // 派生切分页不复制图片本体（按 source_page_id 回读来源整卷原图），因此有来源页也算有图
   out.has_image = pageHasImage(raw, src)
   return out

@@ -348,7 +348,7 @@ test('后端接线：生成前校验老师终审、AI 只写文字点评、落�
   const listEnd = API.indexOf('async function handleReportAiGet', listStart)
   const list = API.slice(listStart, listEnd)
   assert.match(list, /await requireAdmin\(\)/, '报告列表仅管理员')
-  assert.match(list, /query\(AI_REPORTS_TABLE/)
+  assert.match(list, /queryAll\(AI_REPORTS_TABLE/, '报告列表全量分页后过滤已删除再截断，避免删除记录占名额')
   assert.match(list, /data\.deleted === true/) 
   assert.match(list, /aiReportLib\.toReportListItem/)
   assert.ok(!/insertRow|patchData|deleteRowsByIds/.test(list), '列表只读')
@@ -400,7 +400,7 @@ test('前端接线：API 封装、管理员报告管理页、路由与菜单、A
   assert.match(CLIENT, /export const getAiReport = \(payload\) => callRaw\('report\.ai\.get', payload \|\| \{\}\)/)
   assert.match(CLIENT, /export const removeAiReport = \(reportId\) =>/)
 
-  assert.match(APP, /import AdminReports from '\.\/pages\/admin\/AdminReports\.jsx'/)
+  assert.match(APP, /const AdminReports = lazyPage\(\(\) => import\('\.\/pages\/admin\/AdminReports\.jsx'\)\)/, '报告管理页按路由懒加载')
   assert.match(
     APP,
     /pattern: '#\/admin\/reports', name: 'admin\.reports', component: AdminReports, roles: \[ROLES\.ADMIN\], nav: true, title: '报告管理'/,

@@ -1,30 +1,28 @@
 /**
  * 学员 —— 试卷详情（#/student/paper/<paper_id 或 unfiled>）。
  *
- * 信息架构：我的作业按「试卷」列表 → 点击进入本页：
- * 1. 最上方先展示整套试卷共享的给定资料（MaterialTabs）；
- * 2. 下方按题号顺序排列本卷各题（题干、要求、分值、字数上限），每题内嵌作答上传区。
+ * 信息架构（v0.1.182 起）：我的作业按「试卷」列表 → 点击进入本页：
+ * 1. 最上方展示整套试卷共享的给定资料（MaterialTabs）；
+ * 2. 按题号顺序排列本卷各题（题干、要求、分值、字数上限）——学员端只查看题目，不显示逐题作答/切片；
+ * 3. 整份提交面板（选择整卷图片先缓存在浏览器，点击「提交整卷」后才写库并由视觉模型处理）；
+ * 4. 提交记录：该试卷的整卷提交记录列表（状态/时间/页数/得分），支持查看报告与删除。
  *
- * 数据只经 src/lib/api.js 的 listAssignments()；未登录只展示登录引导。
+ * 数据只经 src/lib/api.js 的 listAssignments()/getPaperSubmissionView()/removePaperSubmission()；未登录只展示登录引导。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Button, Card, Space, Tag, Typography } from 'antd'
-import { ArrowLeftOutlined, FileTextOutlined } from '@ant-design/icons'
+import { Alert, Button, Card, Popconfirm, Space, Tag, Typography } from 'antd'
+import { ArrowLeftOutlined, DeleteOutlined, FileTextOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
-import StatusBadge from '../../components/StatusBadge.jsx'
 import MaterialTabs from '../../components/MaterialTabs.jsx'
-import StudentAnswerBox from './StudentAnswerBox.jsx'
 import StudentPaperSubmit from './StudentPaperSubmit.jsx'
-import StudentPaperSlice from './StudentPaperSlice.jsx'
-import { getPaperSubmissionView, listAssignments, readStudentToken } from '../../lib/api.js'
-import { QUESTION_TYPE_LABEL } from '../../lib/constants.js'
+import { getPaperSubmissionView, listAssignments, readStudentToken, removePaperSubmission } from '../../lib/api.js'
+import { QUESTION_TYPE_LABEL, SUBMISSION_STATE_LABEL, hasReport } from '../../lib/constants.js'
 import {
   UNFILED_KEY,
-  findStudentPaperGroup,
-  submissionStateOf
+  findStudentPaperGroup
 } from '../../lib/studentPaperView.js'
 
 function pickList(data, keys) {
@@ -52,15 +50,22 @@ function assignmentKeyOf(item, index) {
   return String(item.assignment_id || item._id || item.id || `row-${index}`)
 }
 
+function formatDateTime(value) {
+  const text = String(value || '').trim()
+  if (!text) return ''
+  const date = new Date(text)
+  if (Number.isNaN(date.getTime())) return text
+  return date.toLocaleString('zh-CN', { hour12: false })
+}
+
 export default function StudentPaperDetail({ route, me, onNavigate }) {
   // 学员没有平台员工身份，但持有自建 token 也必须能进入本页
   const signedIn = Boolean((me && me.signedIn) || readStudentToken())
   const paperKey = route && route.params && route.params.id ? String(route.params.id) : ''
   const [state, setState] = useState({ loading: false, error: null, items: [] })
-  // 卡片内上传/提交后即时更新该题状态（不改写后端返回，只覆盖展示）
-  const [submissionOverrides, setSubmissionOverrides] = useState({})
-  // 整卷提交视图：父提交（整份提交草稿/已提交）+ 各题切分子提交与图片
+  // 整卷提交视图：提交记录 + 最新整卷提交（供提交面板识别历史草稿）
   const [paperView, setPaperView] = useState({ loading: false, error: null, data: null })
+  const [recordAction, setRecordAction] = useState({ busyId: '', error: null })
 
   const load = useCallback(async () => {
     setState({ loading: true, error: null, items: [] })
@@ -92,10 +97,28 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
 
   useEffect(() => {
     if (!signedIn) return
-    setSubmissionOverrides({})
     load()
     loadPaperView()
   }, [signedIn, load, loadPaperView, paperKey])
+
+  async function handleRemoveRecord(record) {
+    const submissionId = String((record && (record.submission_id || record.id)) || '')
+    if (!submissionId || recordAction.busyId) return
+    setRecordAction({ busyId: submissionId, error: null })
+    try {
+      await removePaperSubmission(submissionId)
+      await loadPaperView()
+      setRecordAction({ busyId: '', error: null })
+    } catch (error) {
+      setRecordAction({
+        busyId: '',
+        error: {
+          code: (error && error.code) || 'PAPER_REMOVE_FAILED',
+          message: (error && error.message) || '删除提交记录失败，请重试'
+        }
+      })
+    }
+  }
 
   if (!signedIn) {
     return <LoginRequired me={me} title="登录后查看试卷" />
@@ -110,13 +133,10 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
         .material_text ||
       ''
     : ''
-  // 整卷提交按题切分后：各题子提交与本题切片图片，加载到对应题目卡片内（待老师逐题 OCR 转写）
-  const paperChildren = paperView.data && Array.isArray(paperView.data.children) ? paperView.data.children : []
-  const paperChildByQuestion = {}
-  paperChildren.forEach((child) => {
-    const qid = child ? String(child.question_id || '') : ''
-    if (qid && !paperChildByQuestion[qid]) paperChildByQuestion[qid] = child
-  })
+  const records =
+    paperView.data && Array.isArray(paperView.data.records)
+      ? paperView.data.records.filter((item) => item && item.submission_id)
+      : []
 
   return (
     <>
@@ -126,7 +146,7 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
             {group ? group.paperTitle : '试卷详情'}
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            先阅读给定资料；可整份提交（只上传整卷图片，方向/题目归属/切分由系统自动处理），也可逐题提交
+            先阅读给定资料与题目；需要作答时上传整卷作答图片并提交（提交时自动检查清晰度），可在「提交记录」查看或删除。
           </Typography.Text>
         </div>
         <Space className="page-head__extra">
@@ -176,9 +196,6 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
             extra={
               <Space size={6} wrap>
                 <Tag>{group.total} 题</Tag>
-                <Tag color={group.submitted === group.total && group.total > 0 ? 'green' : 'blue'}>
-                  已提交 {group.submitted} / {group.total}
-                </Tag>
               </Space>
             }
           >
@@ -191,28 +208,8 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
             )}
           </Card>
 
-          {paperKey && paperKey !== UNFILED_KEY ? (
-            <StudentPaperSubmit
-              paperKey={paperKey}
-              paperTitle={group.paperTitle}
-              fallbackQuestions={questions}
-              view={paperView.data}
-              loading={paperView.loading}
-              error={paperView.error}
-              onReload={loadPaperView}
-              onNavigate={onNavigate}
-            />
-          ) : null}
-
           {questions.map((item, index) => {
             const keyText = assignmentKeyOf(item, index)
-            const override = submissionOverrides[keyText] || null
-            const questionId = String(item.question_id || item.id || item._id || '')
-            const paperChild = paperChildByQuestion[questionId] || null
-            const stateValue =
-              (paperChild && String(paperChild.state || '')) ||
-              (override && override.state) ||
-              submissionStateOf(item)
             const questionNo = readText(item, ['question_no'])
             const title = readText(item, ['title', 'name', 'subject']) || '未命名题目'
             const stem = readText(item, ['stem', 'question_stem', 'prompt'])
@@ -240,7 +237,6 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
                     {qTypeLabel ? <Tag color="blue">{qTypeLabel}</Tag> : null}
                     {item && item.total_score ? <Tag>{item.total_score} 分</Tag> : null}
                     {wordLimit ? <Tag>≤{wordLimit} 字</Tag> : null}
-                    {stateValue ? <StatusBadge state={stateValue} /> : <Tag>未提交</Tag>}
                   </Space>
                 }
               >
@@ -267,29 +263,135 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
                     </ul>
                   </div>
                 ) : null}
-
-                {paperChild ? (
-                  <StudentPaperSlice child={paperChild} />
-                ) : (
-                  <StudentAnswerBox
-                    item={item}
-                    onSubmissionChange={(patch) =>
-                      setSubmissionOverrides((prev) =>
-                        Object.assign({}, prev, {
-                          [keyText]: Object.assign({}, prev[keyText] || {}, patch)
-                        })
-                      )
-                    }
-                  />
-                )}
-                {paperChild && paperView.data && String((paperView.data.parent || {}).state || '') === 'draft' ? (
-                  <Typography.Paragraph type="secondary" style={{ margin: '10px 0 0', fontSize: 12 }}>
-                    本题图片来自整卷切分草稿；上传完整卷图片后，请在页面上方「整份提交」里保存切分并提交整卷。
-                  </Typography.Paragraph>
-                ) : null}
               </Card>
             )
           })}
+
+          {paperKey && paperKey !== UNFILED_KEY ? (
+            <StudentPaperSubmit
+              paperKey={paperKey}
+              paperTitle={group.paperTitle}
+              fallbackQuestions={questions}
+              view={paperView.data}
+              loading={paperView.loading}
+              error={paperView.error}
+              onReload={loadPaperView}
+              onNavigate={onNavigate}
+            />
+          ) : null}
+
+          {paperKey && paperKey !== UNFILED_KEY ? (
+            <Card
+              className="student-paper__records"
+              title={
+                <Space size={8} wrap>
+                  <span>提交记录</span>
+                  <Tag>{records.length} 条</Tag>
+                </Space>
+              }
+              extra={
+                <Button size="small" onClick={loadPaperView} loading={paperView.loading}>
+                  刷新记录
+                </Button>
+              }
+            >
+              {recordAction.error ? (
+                <Alert
+                  type="error"
+                  showIcon
+                  style={{ marginBottom: 10 }}
+                  message={recordAction.error.message}
+                  description={recordAction.error.code ? `错误码：${recordAction.error.code}` : undefined}
+                  closable
+                  onClose={() => setRecordAction({ busyId: '', error: null })}
+                />
+              ) : null}
+              {paperView.loading && !paperView.data ? (
+                <Typography.Text type="secondary">正在读取提交记录…</Typography.Text>
+              ) : paperView.error && !paperView.data ? (
+                <ErrorBanner error={paperView.error} title="提交记录加载失败" onRetry={loadPaperView} />
+              ) : records.length === 0 ? (
+                <Typography.Text type="secondary">
+                  还没有提交记录。选择整卷作答图片并点击「提交整卷」后，会在这里显示。
+                </Typography.Text>
+              ) : (
+                <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                  {records.map((record) => {
+                    const stateValue = String(record.state || 'draft')
+                    const reportAvailable = hasReport(stateValue)
+                    const timeText = formatDateTime(record.submitted_at || record.created_at || record.updated_at)
+                    const scoreText =
+                      record.final_score !== null && record.final_score !== undefined && record.final_score !== ''
+                        ? `${record.final_score}${record.final_max_score !== null && record.final_max_score !== undefined ? ' / ' + record.final_max_score : ''} 分`
+                        : ''
+                    const canDelete = record.can_delete !== false
+                    return (
+                      <div
+                        key={record.submission_id}
+                        style={{
+                          border: '1px solid #f0f0f0',
+                          borderRadius: 8,
+                          padding: '10px 12px',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: 8,
+                          alignItems: 'center',
+                          justifyContent: 'space-between'
+                        }}
+                      >
+                        <Space size={6} wrap>
+                          <Tag color={reportAvailable ? 'green' : 'blue'}>
+                            {SUBMISSION_STATE_LABEL[stateValue] || stateValue}
+                          </Tag>
+                          <Typography.Text>{timeText || '时间未知'}</Typography.Text>
+                          <Typography.Text type="secondary">
+                            {Number(record.page_count) || 0} 页 · {Number(record.question_count) || 0} 题
+                          </Typography.Text>
+                          {scoreText ? <Tag color="green">{scoreText}</Tag> : null}
+                          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                            记录 ID：{record.submission_id}
+                          </Typography.Text>
+                        </Space>
+                        <Space size={6} wrap>
+                          {reportAvailable ? (
+                            <Button
+                              size="small"
+                              type="primary"
+                              onClick={() => onNavigate(`#/report/${record.submission_id}`)}
+                            >
+                              查看报告
+                            </Button>
+                          ) : null}
+                          {canDelete ? (
+                            <Popconfirm
+                              title="删除这条提交记录？"
+                              description="会一并删除该次提交的图片与各题切片，删除后不可恢复。"
+                              okText="确认删除"
+                              cancelText="取消"
+                              onConfirm={() => handleRemoveRecord(record)}
+                            >
+                              <Button
+                                size="small"
+                                danger
+                                icon={<DeleteOutlined />}
+                                loading={recordAction.busyId === record.submission_id}
+                                disabled={Boolean(recordAction.busyId)}
+                              >
+                                删除
+                              </Button>
+                            </Popconfirm>
+                          ) : (
+                            <Tag>已终审/出报告，不可删除</Tag>
+                          )}
+                        </Space>
+                      </div>
+                    )
+                  })}
+                </Space>
+              )}
+            </Card>
+          ) : null}
+
         </Space>
       ) : null}
     </>

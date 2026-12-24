@@ -30,7 +30,7 @@ import { FINDING_STATUS_LABEL, SUBMISSION_STATE_LABEL } from '../lib/constants.j
 import { recognizeAnswerImages } from '../features/imaging/answerOcr.js'
 import { cropAnswerImageRegion } from '../features/imaging/answerImage.js'
 import { loadPageImage } from '../features/imaging/pageImages.js'
-import { pageCropOf } from '../features/submission/paperSubmissionView.js'
+import { compareAnswerPages, pageCropOf } from '../features/submission/paperSubmissionView.js'
 
 export default function AiGradePage({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
@@ -76,7 +76,7 @@ export default function AiGradePage({ route, me, onNavigate }) {
       })(),
       (async () => {
         try {
-          const data = await listSubmissions({ scope: 'all', limit: 50 })
+          const data = await listSubmissions({ scope: 'all', limit: 200 })
           const items = data && data.items ? data.items : []
           setSubmissions({ loading: false, error: null, items })
         } catch (error) {
@@ -204,6 +204,38 @@ export default function AiGradePage({ route, me, onNavigate }) {
     }
   }, [signedIn, paperRootId])
 
+  // 整卷后台处理中（尚未切分）：自动轮询，读取时会由服务端代为推进后台处理，完成后展示切片
+  const paperBundlePending = Boolean(
+    paperBundle.data &&
+      paperBundle.data.parent &&
+      String(paperBundle.data.parent.state || '') === 'queued_initial' &&
+      paperBundle.data.parent.split_done !== true
+  )
+  useEffect(() => {
+    if (!signedIn || !paperRootId || !paperBundlePending) return undefined
+    let alive = true
+    let timer = null
+    const schedule = () => {
+      timer = setTimeout(() => {
+        if (!alive) return
+        getPaperSubmissionForTeacher(paperRootId)
+          .then((data) => {
+            if (!alive) return
+            setPaperBundle({ loading: false, error: null, data: data || null })
+            schedule()
+          })
+          .catch(() => {
+            if (alive) schedule()
+          })
+      }, 4000)
+    }
+    schedule()
+    return () => {
+      alive = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [signedIn, paperRootId, paperBundlePending])
+
   const retryAnswerPageImage = useCallback(async (pageId) => {
     if (!pageId) return
     setPageImageErrors((prev) => {
@@ -233,7 +265,7 @@ export default function AiGradePage({ route, me, onNavigate }) {
       pageChars: []
     })
     try {
-      // 整卷切分的题目页可能带按题裁切区域：先裁出本题区域再 OCR，避免把其它题/边缘水印读进来
+      // 整卷切分的题目页可能带按题裁切区域：先裁出本题区域再 OCR，避免把其它题读进来
       const ocrImages = await Promise.all(answerPages.map(async (p) => {
         const crop = pageCropOf(p)
         let source = String(p.image_data || pageImageMap[p.page_id] || '')
@@ -627,7 +659,7 @@ export default function AiGradePage({ route, me, onNavigate }) {
               type="info"
               showIcon
               message="这是整卷提交的汇总记录（不是单题提交）"
-              description="学员一次上传整卷图片后，系统自动判断方向并按题切分出各题切片，形成「1 份整卷提交 + 每题切片」；下方按题列出切片页与裁切区域，请进入「整卷批阅」逐题 OCR 转写、AI 初批与老师终审，全部题目终审后生成整卷报告。"
+              description="学员一次上传整卷图片后，系统自动判断方向并转正，再按题切分出各题切片，形成「1 份整卷提交 + 每题切片」；下方按题列出切片页与裁切区域，请进入「整卷批阅」逐题 OCR 转写、AI 初批与老师终审，全部题目终审后生成整卷报告。"
               action={
                 <Button size="small" href={`#/teacher/paper-review/${selectedPaperParentId}`}>
                   进入整卷批阅
@@ -648,15 +680,16 @@ export default function AiGradePage({ route, me, onNavigate }) {
             {paperBundle.data ? (
               <div>
                 <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                  共 {Array.isArray(paperBundle.data.questions) ? paperBundle.data.questions.length : 0} 题：按题展示每题的切片页（派生页不复制原图，按来源整卷页读取后按裁切区域展示）。
+                  共 {Array.isArray(paperBundle.data.questions) ? paperBundle.data.questions.length : 0} 题：按题展示每题的切片页（原图已自动转正，不裁切页面边缘；派生页不复制原图，按来源整卷页读取后按裁切区域展示）。
                 </Typography.Text>
                 {(Array.isArray(paperBundle.data.questions) ? paperBundle.data.questions : []).map((entry, index) => {
                   const q = entry && entry.question ? entry.question : {}
                   const child = entry && entry.child ? entry.child : null
                   const childState = child ? String(child.state || '') : ''
-                  const slicePages = (Array.isArray(entry.pages) ? entry.pages : []).filter(
-                    (page) => page && page.is_deleted !== true
-                  )
+                  const slicePages = (Array.isArray(entry.pages) ? entry.pages : [])
+                    .filter((page) => page && page.is_deleted !== true)
+                    .slice()
+                    .sort(compareAnswerPages)
                   return (
                     <Card
                       key={q.id || q._id || `slice-q-${index}`}
@@ -694,7 +727,7 @@ export default function AiGradePage({ route, me, onNavigate }) {
                               <SlicePageThumb
                                 key={String(page._id || page.id || page.page_id || pageIndex)}
                                 page={page}
-                                label={`本题第 ${page.page_no || pageIndex + 1} 页${page.source_page_no ? `（整卷第 ${page.source_page_no} 页）` : ''}${cropText}`}
+                                label={`本题第 ${pageIndex + 1} 页${page.source_page_no ? `（整卷第 ${page.source_page_no} 页）` : ''}${cropText}`}
                               />
                             )
                           })}

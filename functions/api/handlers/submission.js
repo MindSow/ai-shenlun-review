@@ -38,6 +38,7 @@ function createSubmissionHandlers(deps) {
     project,
     projectList,
     query,
+    queryAll,
     requireStaffRole,
     resolveActor,
     REVIEW_QUEUE_STATES,
@@ -51,6 +52,56 @@ function createSubmissionHandlers(deps) {
     toScore,
     writeAudit,
   } = deps || {}
+
+/** 教师/管理员列表加载时触发后台队列处理一段（HMAC 签名内部调用 student-api；非学员端） */
+async function kickStudentPaperQueueFromList(waitMs) {
+  const secret = String(process.env.OPEN_SES_APP_SECRET || '').trim()
+  if (!secret) return null
+  try {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle
+    if (!subtle) return null
+    const encoder = new TextEncoder()
+    const ts = Date.now()
+    const key = await subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
+    const mac = await subtle.sign('HMAC', key, encoder.encode('queue|' + String(ts)))
+    const sig = Array.from(new Uint8Array(mac))
+      .map(function (b) {
+        return b.toString(16).padStart(2, '0')
+      })
+      .join('')
+    const origins = []
+    ;[process.env.OPEN_SES_DEV_ORIGIN, process.env.OPEN_SES_PROD_ORIGIN].forEach(function (origin) {
+      const text = asString(origin, '').trim().replace(/\/+$/, '')
+      if (text && /^https?:\/\//i.test(text) && origins.indexOf(text) === -1) origins.push(text)
+    })
+    const budget = Number(waitMs) > 0 ? Math.floor(Number(waitMs)) : 8000
+    for (let i = 0; i < origins.length; i += 1) {
+      const controller = new AbortController()
+      const timer = setTimeout(function () { controller.abort() }, budget + 8000)
+      try {
+        const response = await fetch(origins[i] + '/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            action: 'paper.processing.queue',
+            payload: { ts: ts, sig: sig, wait_ms: budget }
+          }),
+          signal: controller.signal
+        })
+        if (!response.ok) continue
+        const body = await response.json()
+        if (body && body.ok) return body.data || null
+      } catch (error) {
+        /* 尝试下一个来源地址 */
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+  } catch (error) {
+    return null
+  }
+  return null
+}
 
 async function handleSubmissionList(payload) {
   const ctx = await resolveActor(payload)
@@ -109,8 +160,13 @@ async function handleSubmissionList(payload) {
     }
   }
 
-  const rows = await query('submissions', function (q) {
-    return q.order('updated_at', { ascending: false }).limit(limit)
+  // 不能先按 updated_at 取前 limit 行再过滤：软删除的切片/子提交与旧草稿同样占据最近更新时间，
+  // 会把更早的有效提交挤出列表（AI 初批里学员的提交突然“消失”）。改为按 id 游标取全量后在内存排序、过滤、截断。
+  const rows = (await queryAll('submissions')).slice().sort(function (a, b) {
+    const ua = String((a && (a.updated_at || a.created_at)) || '')
+    const ub = String((b && (b.updated_at || b.created_at)) || '')
+    if (ua !== ub) return ua < ub ? 1 : -1
+    return String((b && b.id) || '') < String((a && a.id) || '') ? -1 : 1
   })
 
   // 软删除的记录（例如整卷重新切分时作废的旧草稿子提交）不进入任何列表
@@ -145,7 +201,19 @@ async function handleSubmissionList(payload) {
     })
   }
 
+  if (filtered.length > limit) filtered = filtered.slice(0, limit)
   const items = await enrichSubmissionItems(projectList(filtered))
+
+  // 列表里存在待后台处理的整卷提交时，顺带推进后台队列一段（受并发上限约束；不改变本次返回）
+  const hasPendingPaper = items.some(function (item) {
+    const paperMode = item && item.submission_mode === 'paper'
+    return Boolean(paperMode) && String(item.state || '') === 'queued_initial' && item.split_done !== true
+  })
+  if (hasPendingPaper) {
+    await kickStudentPaperQueueFromList(8000).catch(function () {
+      return null
+    })
+  }
 
   return ok({
     items: items,

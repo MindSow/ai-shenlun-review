@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Button, Typography } from 'antd'
 import CroppedAnswerImage from '../../components/CroppedAnswerImage.jsx'
+import SliceImagePreview from '../../components/SliceImagePreview.jsx'
 import { SUBMISSION_STATE_LABEL } from '../../lib/constants.js'
 import { loadPageImage } from '../imaging/pageImages.js'
 import sampleAnswers from '../../data/sampleAnswers.json'
@@ -96,6 +97,7 @@ function SlicePageThumb({ page, label }) {
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [previewOpen, setPreviewOpen] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -143,16 +145,38 @@ function SlicePageThumb({ page, label }) {
   }
   return (
     <div>
-      <CroppedAnswerImage
-        page={Object.assign({}, page, { image_data: src })}
-        alt={label}
-        style={{ maxHeight: 240 }}
-        imgStyle={{ maxHeight: 240, objectFit: 'contain', border: '1px solid #f0f0f0' }}
-      />
+      <div
+        role="button"
+        tabIndex={0}
+        title="点击预览切片图"
+        onClick={() => setPreviewOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            setPreviewOpen(true)
+          }
+        }}
+        style={{ cursor: 'zoom-in' }}
+      >
+        <div style={{ maxHeight: 240, overflow: 'auto' }}>
+          <CroppedAnswerImage
+            page={Object.assign({}, page, { image_data: src })}
+            alt={label}
+            style={{ border: '1px solid #f0f0f0' }}
+          />
+        </div>
+      </div>
       <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
         {label}
         {page && page.crop ? '（按本题区域裁切）' : ''}
+        {' · 点击预览切片'}
       </Typography.Text>
+      <SliceImagePreview
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        page={Object.assign({}, page, { image_data: src })}
+        title={label}
+      />
     </div>
   )
 }

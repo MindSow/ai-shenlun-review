@@ -155,7 +155,7 @@ function hasCropInput(raw) {
 /**
  * 校验并规划「按题目切分」：splits = [{ page_id, question_id, crop? }]。
  * - 必须覆盖本批次全部页（每页至少一个题目）；
- * - 一张页可属于多个题目（一图多题），同一 (page, question) 不能重复；
+ * - 一张页可属于多个题目（一图多题）；同一 (page, question) 可拆出多个 crop 切片（一题多块）；
  * - 同一题目可接收多张页（多图拼一题）；
  * - question_id 必须属于本卷已发布题目；
  * - 结果按题目顺序 + 页上传顺序（upload_seq，缺省用原 page_no）分组。
@@ -180,7 +180,6 @@ function planPageSplits(input) {
   })
 
   const assignments = []
-  const seenPair = {}
   const assignedPages = {}
   for (let i = 0; i < rawSplits.length; i += 1) {
     const item = isPlainObject(rawSplits[i]) ? rawSplits[i] : {}
@@ -210,17 +209,6 @@ function planPageSplits(input) {
         detail: { index: i, question_id: questionId, allowed: questionIds.slice() }
       }
     }
-    const pairKey = pageId + '::' + questionId
-    if (seenPair[pairKey]) {
-      return {
-        ok: false,
-        code: 'SPLIT_DUPLICATE',
-        message: '同一张图片被重复指定到了同一道题目',
-        detail: { index: i, page_id: pageId, question_id: questionId }
-      }
-    }
-    seenPair[pairKey] = true
-
     let crop = null
     if (hasCropInput(item.crop)) {
       crop = normalizeCrop(item.crop)
@@ -256,12 +244,14 @@ function planPageSplits(input) {
     }
   }
 
-  const seqOf = function (row, index) {
+  // 切片排序基准：以来源整卷页的 page_no 为准（与界面「整卷第 N 页」一致），
+  // 缺省回退 upload_seq，最后回退页在列表中的位置。
+  const pageOrderOf = function (row, index) {
     const d = isPlainObject(row && row.data) ? row.data : isPlainObject(row) ? row : {}
-    const seq = Number(d.upload_seq)
-    if (Number.isFinite(seq) && seq > 0) return seq
     const pno = Number(d.page_no)
     if (Number.isFinite(pno) && pno > 0) return pno
+    const seq = Number(d.upload_seq)
+    if (Number.isFinite(seq) && seq > 0) return seq
     return index + 1
   }
   const pageIndexMap = {}
@@ -282,14 +272,47 @@ function planPageSplits(input) {
         page_row: row,
         page_id: item.page_id,
         data: d,
-        seq: seqOf(row, index),
+        seq: pageOrderOf(row, index),
         order: item.order,
         crop: item.crop
       })
     })
     if (group.length) {
+      const cropY = function (entry) {
+        const c = entry && entry.crop && typeof entry.crop === 'object' ? entry.crop : null
+        return c && Number.isFinite(Number(c.y)) ? Number(c.y) : -1
+      }
+      const cropX = function (entry) {
+        const c = entry && entry.crop && typeof entry.crop === 'object' ? entry.crop : null
+        return c && Number.isFinite(Number(c.x)) ? Number(c.x) : -1
+      }
+      const cropH = function (entry) {
+        const c = entry && entry.crop && typeof entry.crop === 'object' ? entry.crop : null
+        return c && Number.isFinite(Number(c.height)) ? Number(c.height) : 1
+      }
       group.sort(function (a, b) {
+        // 1) 先按来源整卷页号（跨页切片：整卷第 1 页在前，第 2 页在后）
         if (a.seq !== b.seq) return a.seq - b.seq
+        const ay = cropY(a)
+        const by = cropY(b)
+        const ax = cropX(a)
+        const bx = cropX(b)
+        if (ay < 0 && by >= 0) return -1
+        if (by < 0 && ay >= 0) return 1
+        if (ay >= 0 && by >= 0) {
+          // 2) 同一页多块：上下关系（无纵向重叠）按 y 从上到下；
+          //    左右并排（纵向重叠超过较矮块高度的 50%）按 x 从左到右。
+          const aBottom = ay + cropH(a)
+          const bBottom = by + cropH(b)
+          const overlap = Math.min(aBottom, bBottom) - Math.max(ay, by)
+          const minH = Math.max(1e-6, Math.min(cropH(a), cropH(b)))
+          if (overlap / minH > 0.5) {
+            if (ax !== bx) return ax - bx
+          } else if (ay !== by) {
+            return ay - by
+          }
+        }
+        // 3) 完全相同位置时按模型返回顺序
         return a.order - b.order
       })
       groups.push({ question_id: qid, pages: group })

@@ -1096,7 +1096,7 @@ textarea {
 }
 .student-paper__page-img,
 .student-paper__slice-img,
-.teacher-paper-review__page img {
+.teacher-paper-review__page > img {
   display: block;
   width: 100%;
   max-height: 200px;
@@ -1113,7 +1113,7 @@ textarea {
 .student-paper__slice-page {
   background: #fff;
 }
-.teacher-paper-review__page img {
+.teacher-paper-review__page > img {
   max-height: 260px;
 }
 @media (max-width: 640px) {
@@ -1173,4 +1173,6 @@ textarea {
 }
 .cropped-answer-image img {
   user-select: none;
+  max-height: none;
+  object-fit: fill;
 }

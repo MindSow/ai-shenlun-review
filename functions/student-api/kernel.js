@@ -32,6 +32,7 @@ const paperSubmissionShared = studentModelModule.paperSubmission
 const paperSubmissionLib = studentModelModule.paperSubmission
 const paperOrientationLib = studentModelModule.paperOrientation
 const paperAutoAssignLib = studentModelModule.paperAutoAssign
+const paperQualityLib = studentModelModule.paperQuality
 const sharedModelVision = studentModelModule.vision
 const sharedPageView = studentModelModule.pageView
 const imagingPrompts = require('./modules/imaging/prompts.js')
@@ -114,6 +115,37 @@ async function queryRowsOrEmpty(builder, scope) {
     logInternalError(scope || 'queryRowsOrEmpty', error)
     return []
   }
+}
+
+/**
+ * 按 id 游标分页读取全部匹配行（单页上限 200）。
+ * 严禁「固定 limit + 内存过滤」：软删除/历史记录与有效记录同表时，历史累积会把有效记录挤出前 N 行。
+ * @param {object} db 数据库客户端
+ * @param {string} tableName 物理表名（tableOf 解析后的值）
+ * @param {(q:any)=>any} [apply] 附加查询条件（不要加 order/limit）
+ */
+async function queryAllRows(db, tableName, apply, maxPages) {
+  const pageSize = 200
+  const pageLimit = Number.isInteger(maxPages) && maxPages > 0 ? maxPages : 50
+  const out = []
+  let lastId = ''
+  for (let page = 0; page < pageLimit; page += 1) {
+    let builder = db.from(tableName).select('*')
+    if (typeof apply === 'function') builder = apply(builder)
+    builder = builder.order('id', { ascending: true }).limit(pageSize)
+    if (lastId) builder = builder.gt('id', lastId)
+    const result = await builder
+    if (result && result.error) {
+      logInternalError('queryAllRows ' + tableName, result.error)
+      break
+    }
+    const rows = result && Array.isArray(result.data) ? result.data : []
+    if (!rows.length) break
+    for (let i = 0; i < rows.length; i += 1) out.push(rows[i])
+    lastId = String(rows[rows.length - 1].id || '')
+    if (rows.length < pageSize) break
+  }
+  return out
 }
 
 /** 写入事件的「尽力而为」封装：失败只记日志，不影响主流程（返回 null） */
@@ -510,11 +542,13 @@ module.exports = {
   paperEnvelope,
   paperOrientationLib,
   paperProjection,
+  paperQualityLib,
   paperSubmissionLib,
   paperSubmissionShared,
   path,
   projectForStudent,
   projectRow,
+  queryAllRows,
   queryRowsOrEmpty,
   requireStudent,
   send,

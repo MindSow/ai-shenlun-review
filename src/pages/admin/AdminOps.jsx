@@ -9,12 +9,12 @@
  * 本页不写库、不重放任何写操作。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Button, Card, Checkbox, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Checkbox, Popconfirm, Space, Table, Tag, Typography } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
-import { opsStatus } from '../../lib/api.js'
+import { getPaperProcessingIssues, opsStatus, restoreDeletedPaperSubmissions, retryPaperProcessingIssue } from '../../lib/api.js'
 
 const TABLE_LABELS = {
   papers: '试卷 papers',
@@ -70,10 +70,23 @@ export default function AdminOps({ me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
   const [state, setState] = useState({ loading: false, error: null, data: null, loadedAt: '' })
   const [auto, setAuto] = useState(false)
+  const [failures, setFailures] = useState({ loading: false, items: [], error: null, busyId: '' })
+  const [restore, setRestore] = useState({ busy: false, message: '', error: null })
   const timerRef = useRef(null)
+
+  const loadFailures = useCallback(async () => {
+    setFailures((prev) => ({ loading: true, items: prev.items, error: null, busyId: prev.busyId }))
+    try {
+      const data = await getPaperProcessingIssues()
+      setFailures({ loading: false, items: (data && Array.isArray(data.failures) ? data.failures : []), error: null, busyId: '' })
+    } catch (error) {
+      setFailures((prev) => ({ loading: false, items: prev.items, error, busyId: '' }))
+    }
+  }, [])
 
   const load = useCallback(async () => {
     setState((prev) => ({ loading: true, error: null, data: prev.data, loadedAt: prev.loadedAt }))
+    loadFailures()
     try {
       const data = await opsStatus()
       setState({
@@ -85,7 +98,38 @@ export default function AdminOps({ me, onNavigate }) {
     } catch (error) {
       setState((prev) => ({ loading: false, error, data: prev.data, loadedAt: prev.loadedAt }))
     }
-  }, [])
+  }, [loadFailures])
+
+  async function handleRestoreDeleted() {
+    if (restore.busy) return
+    setRestore({ busy: true, message: '', error: null })
+    try {
+      const data = await restoreDeletedPaperSubmissions()
+      const total = Number(data && data.restored_total) || 0
+      const pages = Number(data && data.restored_pages) || 0
+      setRestore({
+        busy: false,
+        message: total
+          ? `已恢复 ${total} 份误删整卷提交（${pages} 张原图页），正在后台按新规则重新切分；稍后到「AI 初批」/「整卷批阅」查看`
+          : '没有发现被旧版删除整卷提交误删的记录（可能已恢复或不存在）',
+        error: null
+      })
+      await load()
+    } catch (error) {
+      setRestore({ busy: false, message: '', error: (error && error.message) || '恢复误删整卷提交失败，请重试' })
+    }
+  }
+
+  async function handleRetryFailure(submissionId) {
+    if (!submissionId || failures.busyId) return
+    setFailures((prev) => Object.assign({}, prev, { busyId: submissionId, error: null }))
+    try {
+      await retryPaperProcessingIssue(submissionId)
+    } catch (error) {
+      /* 失败原因由列表刷新后的 error 字段展示 */
+    }
+    await loadFailures()
+  }
 
   useEffect(() => {
     if (!signedIn) return
@@ -319,6 +363,107 @@ export default function AdminOps({ me, onNavigate }) {
                 ]}
               />
             )}
+          </Card>
+
+          <Card title="恢复误删的整卷提交" style={{ marginTop: 12 }}>
+            <Typography.Paragraph type="secondary" style={{ marginTop: 4 }}>
+              旧版「删除整卷提交」曾把整卷父提交、原始作答图片与切片一起软删（仅打删除标记，数据未物理删除）。
+              此操作仅恢复被该版本误删的整卷提交与来源原图页，清空软删标记并重新进入后台切分；旧切片/审核记录保持作废。
+            </Typography.Paragraph>
+            {restore.error ? (
+              <Alert type="error" showIcon style={{ marginBottom: 10 }} message="恢复失败" description={restore.error} />
+            ) : null}
+            {restore.message ? (
+              <Alert type="success" showIcon style={{ marginBottom: 10 }} message={restore.message} />
+            ) : null}
+            <Popconfirm
+              title="恢复被旧版误删的整卷提交？"
+              description="找回父提交与原始作答图片并重新切分；不会恢复旧切片上的 OCR 文字与审核记录。"
+              okText="恢复并重新切分"
+              cancelText="取消"
+              onConfirm={handleRestoreDeleted}
+            >
+              <Button loading={restore.busy} icon={<ReloadOutlined />}>
+                恢复误删的整卷提交
+              </Button>
+            </Popconfirm>
+          </Card>
+
+          <Card
+            title={
+              <Space size={8} wrap>
+                <span>整卷后台处理失败提醒</span>
+                <Tag color={failures.items.length ? 'red' : 'green'}>{failures.items.length} 条</Tag>
+              </Space>
+            }
+            extra={
+              <Button size="small" onClick={loadFailures} loading={failures.loading}>
+                刷新
+              </Button>
+            }
+            style={{ marginTop: 12 }}
+          >
+            {failures.error ? (
+              <Alert
+                type="error"
+                showIcon
+                style={{ marginBottom: 10 }}
+                message="后台处理失败列表加载失败"
+                description={(failures.error && failures.error.message) || '请稍后刷新重试'}
+              />
+            ) : null}
+            {failures.items.length === 0 ? (
+              <Typography.Text type="secondary">当前没有整卷后台处理失败记录。</Typography.Text>
+            ) : (
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                {failures.items.map((item) => (
+                  <div
+                    key={item.submission_id}
+                    style={{
+                      border: '1px solid #ffccc7',
+                      background: '#fff2f0',
+                      borderRadius: 8,
+                      padding: '10px 12px'
+                    }}
+                  >
+                    <Space size={6} wrap style={{ marginBottom: 4 }}>
+                      <Tag color="red">后台处理失败</Tag>
+                      <Typography.Text strong>{item.paper_title || '整卷提交'}</Typography.Text>
+                      <Typography.Text>
+                        {item.student_name || '学员'}
+                        {item.student_no ? '（' + item.student_no + '）' : ''}
+                      </Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        已处理 {item.done_pages || 0} / {item.page_count || 0} 页 · 尝试 {item.attempts || 0} 次
+                      </Typography.Text>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        失败时间：{formatTime(item.failed_at)}
+                      </Typography.Text>
+                    </Space>
+                    <Typography.Paragraph type="danger" style={{ marginBottom: 6 }}>
+                      原因：{item.error || '后台处理失败'}
+                    </Typography.Paragraph>
+                    <Space size={8} wrap>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }} className="mono">
+                        提交 ID：{item.submission_id}
+                      </Typography.Text>
+                      <Button
+                        size="small"
+                        type="primary"
+                        loading={failures.busyId === item.submission_id}
+                        disabled={Boolean(failures.busyId)}
+                        onClick={() => handleRetryFailure(item.submission_id)}
+                      >
+                        重试后台处理
+                      </Button>
+                    </Space>
+                  </div>
+                ))}
+              </Space>
+            )}
+            <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>
+              后台处理失败只通知管理员/老师，不提示学员；学员端只显示「已提交成功」。重试会重置失败次数并由服务端重新识别/切图。
+            </Typography.Paragraph>
           </Card>
 
           <Card title="四、数据一致性提醒" style={{ marginTop: 12 }}>

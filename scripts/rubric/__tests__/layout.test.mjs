@@ -262,3 +262,34 @@ test('学员通道返回作业时带上试卷的给定资料', () => {
   assert.match(SERVER, /loadPaperRow/, '缺少试卷读取')
   assert.match(SERVER, /tableOf\('papers'\)/, '学员通道未查询试卷表')
 })
+
+test('路由按需加载：全部页面用 React.lazy 动态分包，Suspense 加载态 + 加载失败边界，不再静态引入进首包', () => {
+  const app = read('src/App.jsx')
+  assert.match(app, /import React, \{ Suspense, lazy, useCallback, useEffect, useMemo, useState \} from 'react'/, '引入 Suspense 与 lazy')
+  assert.match(app, /function lazyPage\(loader\) \{/, '提供 lazyPage 包装函数')
+  assert.match(app, /handleDynamicImportFailure\(error, typeof window !== 'undefined' \? window : undefined\)/, '懒加载失败走旧分包刷新兜底')
+  const pageFiles = [
+    'pages/student/StudentAssignments.jsx', 'pages/student/StudentPaperDetail.jsx', 'pages/student/StudentSubmit.jsx',
+    'pages/student/StudentReports.jsx', 'pages/student/StudentLogin.jsx',
+    'pages/teacher/TeacherQueue.jsx', 'pages/teacher/TeacherReview.jsx', 'pages/teacher/TeacherPaperReview.jsx',
+    'pages/admin/AdminClasses.jsx', 'pages/admin/AdminAssignments.jsx', 'pages/admin/AdminPaperDetail.jsx',
+    'pages/admin/AdminQuestionDetail.jsx', 'pages/admin/AdminRubrics.jsx', 'pages/admin/AdminStats.jsx',
+    'pages/admin/AdminOps.jsx', 'pages/admin/AdminReports.jsx', 'pages/admin/AdminSettings.jsx',
+    'pages/ReportView.jsx', 'pages/AccountPage.jsx', 'pages/AiGradePage.jsx'
+  ]
+  for (const rel of pageFiles) {
+    assert.ok(app.includes("lazyPage(() => import('./" + rel + "'))"), '页面应按路由懒加载：' + rel)
+  }
+  assert.ok(!/^import .* from '\.\/pages\//m.test(app), '不再静态 import 任何页面（首包不含业务页代码）')
+  assert.match(app, /class PageLoadBoundary extends React\.Component/, '页面分包加载失败时有错误边界')
+  assert.match(app, /static getDerivedStateFromError\(error\)/, '错误边界捕获懒加载失败')
+  assert.match(app, /页面加载失败/, '错误边界展示明确原因')
+  assert.match(app, /刷新页面/, '错误边界提供手动刷新入口')
+  assert.match(app, /function SuspendedPage\(\{ component: Component, \.\.\.props \}\)/, '统一页面包裹组件')
+  assert.match(app, /<Suspense fallback=\{<div[^>]*><LoadingBlock message="正在加载页面…" \/><\/div>\}>/, 'Suspense 加载态使用 LoadingBlock')
+  assert.match(app, /component=\{PublicPage\}/, '公开路由（学员登录）走懒加载包裹')
+  assert.match(app, /component=\{StudentPage\}/, '学员区路由走懒加载包裹')
+  const suspendedUsages = app.match(/<SuspendedPage/g) || []
+  assert.ok(suspendedUsages.length >= 4, '公开/学员/任意角色/普通角色页面都走 Suspense 包裹（实际 ' + suspendedUsages.length + ' 处）')
+  assert.match(read('src/main.jsx'), /vite:preloadError/, '部署更新旧分包失效时仍监听预加载错误自动刷新')
+})

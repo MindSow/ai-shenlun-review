@@ -25,7 +25,10 @@ function walk(rel) {
 }
 
 const API_ONLY = ['grading', 'report', 'review', 'rubric', 'paper', 'config.js', 'model/modelRegistry.js', 'model/routing.js', 'model/ping.js', 'imaging/ocrText.js']
-const STUDENT_ONLY = ['model/vision.js', 'imaging/paperOrientation.js', 'imaging/paperAutoAssign.js']
+const STUDENT_ONLY = ['model/vision.js', 'imaging/paperOrientation.js', 'imaging/paperAutoAssign.js', 'imaging/paperQuality.js']
+/** 仅测试/契约校验使用、运行时不需要的内核文件：不复制进函数包（与 scripts/sync-shared.mjs 的 RUNTIME_SKIP 一致） */
+const RUNTIME_SKIP_API = ['contracts/actionSchema.js', 'report/radarSpec.js']
+const RUNTIME_SKIP_STUDENT = ['contracts/actionSchema.js', 'submission/state.js']
 const matchPrefix = (rel, list) => list.some((p) => rel === p || rel.startsWith(p + '/'))
 
 test('共享内核与契约单一来源：shared 同步两端副本与前端生成物，重复副本已清零', () => {
@@ -33,26 +36,35 @@ test('共享内核与契约单一来源：shared 同步两端副本与前端生�
     const canonical = read('shared/backend/' + rel)
     const inApi = matchPrefix(rel, API_ONLY)
     const inStudent = matchPrefix(rel, STUDENT_ONLY)
-    if (!inStudent) {
+    const skipApi = matchPrefix(rel, RUNTIME_SKIP_API)
+    const skipStudent = matchPrefix(rel, RUNTIME_SKIP_STUDENT)
+    if (!inStudent && !skipApi) {
       assert.equal(read('functions/api/lib/shared/backend/' + rel), canonical, 'api 共享副本不一致：' + rel)
     } else {
-      assert.ok(!exists('functions/api/lib/shared/backend/' + rel), 'api 不应打包 student-only：' + rel)
+      assert.ok(!exists('functions/api/lib/shared/backend/' + rel), 'api 不应打包 student-only/运行时不需要的内核：' + rel)
     }
-    if (!inApi) {
+    if (!inApi && !skipStudent) {
       assert.equal(read('functions/student-api/lib/shared/backend/' + rel), canonical, 'student-api 共享副本不一致：' + rel)
     } else {
-      assert.ok(!exists('functions/student-api/lib/shared/backend/' + rel), 'student-api 不应打包 api-only：' + rel)
+      assert.ok(!exists('functions/student-api/lib/shared/backend/' + rel), 'student-api 不应打包 api-only/运行时不需要的内核：' + rel)
     }
   }
-  for (const name of ['submission.json', 'errorCodes.json', 'actions.json']) {
-    const canonical = read('shared/contracts/' + name)
-    assert.equal(read('functions/api/lib/shared/contracts/' + name), canonical, 'api 契约副本不一致：' + name)
-    assert.equal(read('functions/student-api/lib/shared/contracts/' + name), canonical, 'student-api 契约副本不一致：' + name)
+  // 运行时契约只保留 api 状态机所需的 submission.json；actions/errorCodes 等仅测试直接读 shared/ 源
+  assert.equal(read('functions/api/lib/shared/contracts/submission.json'), read('shared/contracts/submission.json'), 'api 契约副本一致：submission.json')
+  for (const name of ['errorCodes.json', 'actions.json']) {
+    assert.ok(!exists('functions/api/lib/shared/contracts/' + name), 'api 不打包运行时用不到的契约：' + name)
   }
-  for (const rel of ['submission.js', 'errorCodes.js', 'actions.js']) {
+  for (const name of ['submission.json', 'errorCodes.json', 'actions.json']) {
+    assert.ok(!exists('functions/student-api/lib/shared/contracts/' + name), 'student-api 不打包运行时用不到的契约：' + name)
+  }
+  // 前端只生成实际引用的共享产物（状态机 submission.js 与雷达规格 radarSpec.js）
+  for (const rel of ['submission.js', 'report/radarSpec.js']) {
     const front = read('src/lib/shared/' + rel)
     assert.match(front, /AUTO-GENERATED from shared\//, rel + ' 应标注生成来源')
     assert.ok(!/module\.exports/.test(front), rel + ' 不得残留 CJS 导出')
+  }
+  for (const rel of ['actions.js', 'errorCodes.js', 'model/chat.js']) {
+    assert.ok(!exists('src/lib/shared/' + rel), '前端不生成运行时用不到的共享产物：' + rel)
   }
   assert.match(read('src/lib/shared/submission.js'), /"queued_initial": "待初批"/)
   // 类目表/工具文档只保留唯一来源或本地归档，云端包不再带重复副本
@@ -61,8 +73,10 @@ test('共享内核与契约单一来源：shared 同步两端副本与前端生�
   assert.ok(!exists('src/data/shenlunTaxonomy.json'), '前端类目表副本已清理')
   assert.match(read('src/features/rubric/taxonomy.js'), /shared\/backend\/paper\/shenlunTaxonomy\.json/, '前端直接引用唯一类目表')
   assert.ok(!exists('系统重构规划.md') && !exists('整卷提交切分方案-v2.md') && !exists('后端图像处理能力模块设计.md'), '规划/设计文档已归档到本地')
-  // 共享副本与生成物逐字同源（sync-shared 幂等由副本比对保证，不在并行测试中重跑脚本）
-  assert.match(read('scripts/sync-shared.mjs'), /writeGeneratedFrontendActions\(\)/, '同步脚本应生成前端 action 契约')
+  // 共享副本与生成物按运行时白名单裁剪（sync-shared 幂等由副本比对保证，不在并行测试中重跑脚本）
+  assert.match(read('scripts/sync-shared.mjs'), /const RUNTIME_SKIP = \{/, '同步脚本声明运行时跳过的内核文件')
+  assert.match(read('scripts/sync-shared.mjs'), /const CONTRACT_FILES_FOR = \{ api: \['submission\.json'\], student: \[\] \}/, '同步脚本按函数只复制运行时需要的契约')
+  assert.ok(!/writeGeneratedFrontendActions/.test(read('scripts/sync-shared.mjs')), '前端不再生成用不到的 actions.js')
 })
 
 test('逐 action 契约齐备：注册表与 actions.json 一一对应，字段/通道/域合法，校验器同口径', () => {
@@ -101,7 +115,7 @@ test('逐 action 契约齐备：注册表与 actions.json 一一对应，字段/
   assert.equal(manifest.actions['student.login'].anonymous, true)
   assert.equal(manifest.actions['submission.answer.set'].request.limits.answer_text, 60000)
   // 校验器（共享后端实现）与契约同口径
-  const lib = require(path.join(ROOT, 'functions/api/lib/shared/backend/contracts/actionSchema.js'))
+  const lib = require(path.join(ROOT, 'shared/backend/contracts/actionSchema.js'))
   assert.equal(lib.CONTRACT_VERSION, 1)
   assert.equal(lib.getActionContract('not.exists'), null)
   assert.equal(lib.validateActionRequest('transition', { submission_id: 's1', to: 'draft' }).ok, true)
@@ -112,10 +126,6 @@ test('逐 action 契约齐备：注册表与 actions.json 一一对应，字段/
   assert.equal(lib.validateActionRequest('submission.answer.set', { submission_id: 's1', answer_text: '字'.repeat(60001) }).code, 'BAD_ARGUMENT')
   assert.equal(lib.validateActionRequest('student.setStatus', { student_id: 's1', status: 'paused' }).detail.field, 'status')
   assert.equal(lib.validateActionRequest('nope.action', {}).code, 'UNKNOWN_ACTION')
-  const front = read('src/lib/shared/actions.js')
-  for (const name of ['ACTION_CONTRACTS', 'getActionContract', 'validateActionRequest']) {
-    assert.match(front, new RegExp('export (const|function) ' + name))
-  }
 })
 
 test('两个云函数入口可加载并响应，入口 ≤300 行且只保留装配/路由/外壳', async () => {
@@ -281,7 +291,7 @@ test('文档与代码不漂移：坑账连续、契约表齐备、入口行数�
   for (let i = 1; i <= max; i += 1) assert.ok(rows.includes(i), '坑账缺号 #' + i)
   assert.match(h, /RESERVED_PATH/)
   assert.match(h, /4\s?MiB/)
-  for (const rel of ['shared/contracts/submission.json', 'shared/contracts/errorCodes.json', 'shared/contracts/actions.json', 'shared/backend/contracts/actionSchema.js', 'src/lib/shared/actions.js']) {
+  for (const rel of ['shared/contracts/submission.json', 'shared/contracts/errorCodes.json', 'shared/contracts/actions.json', 'shared/backend/contracts/actionSchema.js']) {
     assert.ok(h.includes(rel), '契约表应列出 ' + rel)
   }
   const apiLines = read('functions/api/index.js').split('\n').length

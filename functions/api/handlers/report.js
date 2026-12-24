@@ -91,8 +91,8 @@ async function handleReportPaperGet(payload) {
     if (anchorQuestion) questionRows = [anchorQuestion]
   }
   if (!questionRows.length && paperId) {
-    questionRows = await query('questions', function (q) {
-      return q.eq('data->>paper_id', paperId).limit(MAX_LIMIT)
+    questionRows = await queryAll('questions', function (q) {
+      return q.eq('data->>paper_id', paperId)
     }).catch(function () {
       return []
     })
@@ -123,12 +123,26 @@ async function handleReportPaperGet(payload) {
 
   const studentUid = asString(anchorData.student_uid, '').trim()
   const classId = asString(anchorData.class_id, '').trim()
+  // 分页读取该学员全部提交（含历史被替换/软删版本），先过滤软删除与无效记录再按更新时间倒序取候选；
+  // 只取前 200 条会让历史提交/重切旧子提交把当前有效提交挤出，报告聚合不到题目
   const mySubmissions = studentUid
-    ? await query('submissions', function (q) {
-        return q.eq('data->>student_uid', studentUid).order('updated_at', { ascending: false }).limit(MAX_LIMIT)
-      }).catch(function () {
-        return []
-      })
+    ? (
+        await queryAll('submissions', function (q) {
+          return q.eq('data->>student_uid', studentUid)
+        }).catch(function () {
+          return []
+        })
+      )
+        .filter(function (row) {
+          const d = isPlainObject(row && row.data) ? row.data : {}
+          return d.is_deleted !== true
+        })
+        .sort(function (a, b) {
+          const ta = String(a.updated_at || '')
+          const tb = String(b.updated_at || '')
+          if (ta !== tb) return ta < tb ? 1 : -1
+          return String(b.id || '').localeCompare(String(a.id || ''))
+        })
     : []
 
   const items = []
@@ -139,6 +153,7 @@ async function handleReportPaperGet(payload) {
     const qNo = asString(qData.question_no, '').trim()
     const candidates = mySubmissions.filter(function (row) {
       const d = isPlainObject(row.data) ? row.data : {}
+      if (d.is_deleted === true) return false
       if (asString(d.question_id, '') !== String(qRow.id)) return false
       // 整卷报告只聚合同一父提交下的逐题切分子提交，不与零散逐题提交混算
       if (anchorPaperParentId) {
@@ -583,9 +598,21 @@ async function handleReportAiGenerate(payload) {
 async function handleReportAiList(payload) {
   await requireAdmin()
   const keyword = asString(payload && payload.keyword, '').trim().toLowerCase()
-  const rows = await query(AI_REPORTS_TABLE, function (q) {
-    return q.order('updated_at', { ascending: false }).limit(MAX_LIMIT)
+  const allReportRows = await queryAll(AI_REPORTS_TABLE).catch(function () {
+    return []
   })
+  const rows = allReportRows
+    .filter(function (row) {
+      const data = isPlainObject(row && row.data) ? row.data : {}
+      return data.deleted !== true
+    })
+    .sort(function (a, b) {
+      const ta = String(a.updated_at || '')
+      const tb = String(b.updated_at || '')
+      if (ta !== tb) return ta < tb ? 1 : -1
+      return String(b.id || '').localeCompare(String(a.id || ''))
+    })
+    .slice(0, MAX_LIMIT)
   const items = []
   for (let i = 0; i < rows.length; i += 1) {
     const data = isPlainObject(rows[i].data) ? rows[i].data : {}

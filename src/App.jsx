@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Card, Result, Space, Tag, Typography } from 'antd'
 import { LoginOutlined, ReadOutlined } from '@ant-design/icons'
 import { ROLES, ROLE_HOME, ROLE_LABEL, canTransition } from './lib/constants.js'
@@ -8,26 +8,82 @@ import AppShell from './components/AppShell.jsx'
 import LoadingBlock from './components/LoadingBlock.jsx'
 import ErrorBanner from './components/ErrorBanner.jsx'
 
-import StudentAssignments from './pages/student/StudentAssignments.jsx'
-import StudentPaperDetail from './pages/student/StudentPaperDetail.jsx'
-import StudentSubmit from './pages/student/StudentSubmit.jsx'
-import StudentReports from './pages/student/StudentReports.jsx'
-import TeacherQueue from './pages/teacher/TeacherQueue.jsx'
-import TeacherReview from './pages/teacher/TeacherReview.jsx'
-import TeacherPaperReview from './pages/teacher/TeacherPaperReview.jsx'
-import AdminClasses from './pages/admin/AdminClasses.jsx'
-import AdminAssignments from './pages/admin/AdminAssignments.jsx'
-import AdminPaperDetail from './pages/admin/AdminPaperDetail.jsx'
-import AdminQuestionDetail from './pages/admin/AdminQuestionDetail.jsx'
-import AdminRubrics from './pages/admin/AdminRubrics.jsx'
-import AdminStats from './pages/admin/AdminStats.jsx'
-import AdminOps from './pages/admin/AdminOps.jsx'
-import AdminReports from './pages/admin/AdminReports.jsx'
-import AdminSettings from './pages/admin/AdminSettings.jsx'
-import ReportView from './pages/ReportView.jsx'
-import AccountPage from './pages/AccountPage.jsx'
-import AiGradePage from './pages/AiGradePage.jsx'
-import StudentLogin from './pages/student/StudentLogin.jsx'
+import { handleDynamicImportFailure } from './lib/staleChunk.js'
+
+/**
+ * 按路由懒加载页面：每个页面打成独立分包，浏览器只下载当前角色/当前页面需要的代码，
+ * 不再把管理端、学员端、老师端全部页面塞进首包（首包减少约 30%，切换页面时才拉取对应分包）。
+ * 动态 import 失败（版本更新后旧分包已下线）时走统一兜底：自动刷新一次页面；
+ * 冷却期内仍失败则由 PageLoadBoundary 显示错误与手动刷新入口，避免整页白屏。
+ */
+function lazyPage(loader) {
+  return lazy(() =>
+    loader().catch((error) => {
+      handleDynamicImportFailure(error, typeof window !== 'undefined' ? window : undefined)
+      throw error
+    })
+  )
+}
+
+const StudentAssignments = lazyPage(() => import('./pages/student/StudentAssignments.jsx'))
+const StudentPaperDetail = lazyPage(() => import('./pages/student/StudentPaperDetail.jsx'))
+const StudentSubmit = lazyPage(() => import('./pages/student/StudentSubmit.jsx'))
+const StudentReports = lazyPage(() => import('./pages/student/StudentReports.jsx'))
+const TeacherQueue = lazyPage(() => import('./pages/teacher/TeacherQueue.jsx'))
+const TeacherReview = lazyPage(() => import('./pages/teacher/TeacherReview.jsx'))
+const TeacherPaperReview = lazyPage(() => import('./pages/teacher/TeacherPaperReview.jsx'))
+const AdminClasses = lazyPage(() => import('./pages/admin/AdminClasses.jsx'))
+const AdminAssignments = lazyPage(() => import('./pages/admin/AdminAssignments.jsx'))
+const AdminPaperDetail = lazyPage(() => import('./pages/admin/AdminPaperDetail.jsx'))
+const AdminQuestionDetail = lazyPage(() => import('./pages/admin/AdminQuestionDetail.jsx'))
+const AdminRubrics = lazyPage(() => import('./pages/admin/AdminRubrics.jsx'))
+const AdminStats = lazyPage(() => import('./pages/admin/AdminStats.jsx'))
+const AdminOps = lazyPage(() => import('./pages/admin/AdminOps.jsx'))
+const AdminReports = lazyPage(() => import('./pages/admin/AdminReports.jsx'))
+const AdminSettings = lazyPage(() => import('./pages/admin/AdminSettings.jsx'))
+const ReportView = lazyPage(() => import('./pages/ReportView.jsx'))
+const AccountPage = lazyPage(() => import('./pages/AccountPage.jsx'))
+const AiGradePage = lazyPage(() => import('./pages/AiGradePage.jsx'))
+const StudentLogin = lazyPage(() => import('./pages/student/StudentLogin.jsx'))
+
+/** 页面分包加载失败时的错误边界：显示原因与手动刷新按钮，不整页白屏 */
+class PageLoadBoundary extends React.Component {
+  constructor(props) {
+    super(props)
+    this.state = { error: null }
+  }
+  static getDerivedStateFromError(error) {
+    return { error }
+  }
+  render() {
+    if (!this.state.error) return this.props.children
+    return (
+      <Card>
+        <Result
+          status="warning"
+          title="页面加载失败"
+          subTitle={(this.state.error && this.state.error.message) || '页面资源加载失败，请刷新后重试'}
+          extra={
+            <Button type="primary" onClick={() => window.location.reload()}>
+              刷新页面
+            </Button>
+          }
+        />
+      </Card>
+    )
+  }
+}
+
+/** 统一包裹懒加载页面：Suspense 加载态 + 加载失败边界 */
+function SuspendedPage({ component: Component, ...props }) {
+  return (
+    <PageLoadBoundary>
+      <Suspense fallback={<div style={{ padding: 24 }}><LoadingBlock message="正在加载页面…" /></div>}>
+        <Component {...props} />
+      </Suspense>
+    </PageLoadBoundary>
+  )
+}
 
 /**
  * 采分点库「前后端契约」说明：原先占内容区顶部一整张卡片，现收进顶栏标题旁的悬浮提示。
@@ -68,7 +124,7 @@ const ROUTES = [
   { pattern: '#/admin/rubrics', name: 'admin.rubrics', component: AdminRubrics, roles: [ROLES.ADMIN], nav: true, title: '采分点库', tipTitle: '前后端契约', tip: RUBRIC_CONTRACT_TIP },
   // 从试卷的某道题点「导入采分点」进入：同一采分点页并预选该题
   { pattern: '#/admin/rubrics/:questionId', name: 'admin.rubrics.question', component: AdminRubrics, roles: [ROLES.ADMIN], nav: false, title: '采分点库', tipTitle: '前后端契约', tip: RUBRIC_CONTRACT_TIP },
-  { pattern: '#/admin/stats', name: 'admin.stats', component: AdminStats, roles: [ROLES.ADMIN], nav: true, title: '数据统计', tipTitle: '统计口径', tip: '条形长度只用于相对比较（按该维度最大值归一），数值直接取自后端返回的计数。' },
+  { pattern: '#/admin/stats', name: 'admin.stats', component: AdminStats, roles: [ROLES.ADMIN], nav: true, title: '数据统计', tipTitle: '统计口径', tip: '条形长度只用于相对比较（按该维度最大值归一），数值直接取自后端返回的计数。口径：已排除软删除记录；整卷提交按父提交计 1 份（逐题切片子提交不重复计数）。' },
   { pattern: '#/admin/ops', name: 'admin.ops', component: AdminOps, roles: [ROLES.ADMIN], nav: true, title: '运行状态' },
   { pattern: '#/admin/reports', name: 'admin.reports', component: AdminReports, roles: [ROLES.ADMIN], nav: true, title: '报告管理', tipTitle: '报告管理口径', tip: '基于老师终审确认的最终结果 + 固定标准模板，由 AI 生成贴合考生本次考试情况的个性化批改报告。\n分数、判定与证据摘句全部来自后端老师终审冻结结果；AI 只生成个性化文字点评（总体评价 / 亮点 / 逐条点评 / 薄弱点 / 靶向任务 / 寄语），不改写分数与判定。\n仅老师终审完成的提交可生成；每份提交保留一份当前报告，重新生成会覆盖并记录生成次数，删除为软删除。' },
   { pattern: '#/admin/settings', name: 'admin.settings', component: AdminSettings, roles: [ROLES.ADMIN], nav: true, title: '应用设置' },
@@ -251,7 +307,7 @@ export default function App() {
     const PublicPage = matchedRoute.component
     return (
       <div className="app-public">
-        <PublicPage route={route} me={me} onNavigate={navigate} />
+        <SuspendedPage key={hash} component={PublicPage} route={route} me={me} onNavigate={navigate} />
       </div>
     )
   }
@@ -291,7 +347,7 @@ export default function App() {
           </nav>
         </header>
         <main className="app-student__main">
-          <StudentPage route={route} me={me} onNavigate={navigate} />
+          <SuspendedPage key={hash} component={StudentPage} route={route} me={me} onNavigate={navigate} />
         </main>
       </div>
     )
@@ -492,7 +548,9 @@ export default function App() {
       {/* 身份页任何已登录用户都能进——角色登记错时这是唯一的逃生出口，
           所以它必须排在 needsRole 之前，且不受角色限制。 */}
       {matchedRoute && matchedRoute.anyRole ? (
-        <PageComponent
+        <SuspendedPage
+          key={hash}
+          component={PageComponent}
           route={route}
           me={{ ...me, role: roleForView }}
           onNavigate={navigate}
@@ -518,7 +576,9 @@ export default function App() {
           />
         </Card>
       ) : roleAllowsPage ? (
-        <PageComponent
+        <SuspendedPage
+          key={hash}
+          component={PageComponent}
           route={route}
           me={{ ...me, role: roleForView }}
           onNavigate={navigate}

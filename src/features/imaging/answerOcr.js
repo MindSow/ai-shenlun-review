@@ -28,8 +28,9 @@ function ocrError(code, message, detail) {
 /**
  * 识别多张作答图片里的文字（云端）。
  * @param {string[]} dataUrls 图片 data URL 列表（按页顺序）
- * @param {{onProgress?:(info:{page?:number,total?:number,status:string,progress?:number})=>void}} [options]
- * @returns {Promise<{text:string,page_texts:string[],page_count:number,provider:string,warnings:string[]}>}
+ * @param {{onProgress?:(info:{page?:number,total?:number,status:string,progress?:number})=>void, allowPartial?:boolean}} [options]
+ *   allowPartial=true 时单页失败不会中断整题识别：成功页照常返回，失败页记录在 page_errors 并写入 warnings
+ * @returns {Promise<{text:string,page_texts:string[],page_count:number,provider:string,warnings:string[],page_errors:Array}>}
  */
 /** 单页识别字数低于该值（去空白后）时提示人工核对，避免漏页/漏行直接进入 AI 初批 */
 export const ANSWER_OCR_LOW_CHARS = 20
@@ -44,9 +45,11 @@ export async function recognizeAnswerImages(dataUrls, options = {}) {
   const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null
   if (onProgress) onProgress({ page: 0, total: list.length, status: 'loading', progress: 0 })
 
+  const allowPartial = options.allowPartial === true
   const pageTexts = []
   const pageChars = []
   const pageProviders = []
+  const pageErrors = []
   const warnings = []
   let provider = ''
   for (let i = 0; i < list.length; i += 1) {
@@ -60,15 +63,24 @@ export async function recognizeAnswerImages(dataUrls, options = {}) {
       const code = (error && error.code) || ANSWER_OCR_CODES.OCR_FAILED
       const message = (error && error.message) || '云端 OCR 识别失败'
       const pagePrefix = `第 ${i + 1} 张图片`
-      throw ocrError(
-        code,
-        message.startsWith(pagePrefix) ? message : `${pagePrefix}识别失败：${message}`,
-        {
+      const friendly = message.startsWith(pagePrefix) ? message : `${pagePrefix}识别失败：${message}`
+      if (!allowPartial) {
+        throw ocrError(code, friendly, {
           page: i + 1,
           total: list.length,
           upstream: error && error.detail ? error.detail : null
-        }
-      )
+        })
+      }
+      // 单页失败不丢弃其它页：记录该页为空与错误原因，由调用方明确提示老师核对/重试该页
+      pageTexts.push('')
+      pageChars.push(0)
+      pageProviders.push('')
+      pageErrors.push({ page: i + 1, code: code, message: friendly })
+      warnings.push(`第 ${i + 1} 页识别失败：${message}（其它页已照常识别，请重试该页或对照原图补录）`)
+      if (onProgress) {
+        onProgress({ page: i + 1, total: list.length, status: 'failed', progress: 0 })
+      }
+      continue
     }
     const pageText = String((result && result.text) || '').trim()
     pageTexts.push(pageText)
@@ -98,6 +110,7 @@ export async function recognizeAnswerImages(dataUrls, options = {}) {
     page_providers: pageProviders,
     page_count: list.length,
     provider: provider,
-    warnings: warnings
+    warnings: warnings,
+    page_errors: pageErrors
   }
 }
