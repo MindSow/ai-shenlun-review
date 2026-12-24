@@ -412,8 +412,8 @@ async function paperBgResplitGuard(db, submissions, parentId) {
 /** 单页识别并发（同一份整卷内最多同时处理 2 页，每页 1 次方向 + 1 次归属视觉调用） */
 const PAPER_BG_PAGE_CONCURRENCY = 2
 
-/** 队列任务并发（后台队列同时最多处理 2 份整卷提交） */
-const PAPER_QUEUE_JOB_CONCURRENCY = 2
+/** 队列任务并发（后台队列同时最多处理 4 份整卷提交；并发 A 从 2 提到 4，页并发仍 2） */
+const PAPER_QUEUE_JOB_CONCURRENCY = 4
 
 /** 单次队列处理预算：到点停止并让出，等下一次触发续跑（HTTP 函数超时 60s，留足余量） */
 const PAPER_QUEUE_BUDGET_MS = 25000
@@ -551,6 +551,11 @@ async function runPaperBackgroundProcessing(parentId, options) {
     while (pendingPages.length > 0) {
       // 到预算就不再开始新一批（单批内仍会把已开始的页做完），避免超出函数/网关时限导致客户端读不到响应
       if (processingDeadline && Date.now() >= processingDeadline) break
+      // 租约续期（并发 A）：单批最多 35s 视觉超时，45s TTL 在长批里会过期被别的实例抢；每批开始前刷新 lease.at
+      await paperBgPatchAuto(db, submissions, id, function (auto) {
+        if (auto.lease && auto.lease.token === token) auto.lease.at = new Date().toISOString()
+        return auto
+      })
       const batch = pendingPages.slice(0, PAPER_BG_PAGE_CONCURRENCY)
       const batchResults = await Promise.all(
         batch.map(async function (page) {
