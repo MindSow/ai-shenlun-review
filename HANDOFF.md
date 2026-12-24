@@ -320,7 +320,7 @@ assignments（question_id + class_id + 版本快照）
 | **作答图片识别准确率有限** | 学员作业页可拍照/选图上传作答图片（0.1.104，存 `submission_pages.image_data`）；识别为本机 tesseract.js chi_sim OCR 生成可改草稿（印刷体/工整手写较稳，潦草手写误差大），原图保留可对照；**未接多模态视觉模型** | 手写批改准确率要求高时，接云端多模态视觉模型或更高精度手写 OCR；铁律不变 |
 | **小程序未验证** | 微信 web-view 能否带登录态存在不确定性；业务域名校验文件能否放域名根目录也未确认 | 先验收 H5，再评估小程序 |
 | **deduct 策略未实现** | 只有 assign | 按任务书冻结决策，不实现 |
-| **后端入口已达标（api + student-api）** | `functions/api/index.js` **165 行**、`functions/student-api/server.js` **186 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
+| **后端入口已达标（api + student-api）** | `functions/api/index.js` **173 行**、`functions/student-api/server.js` **186 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
 
 ---
 
@@ -457,7 +457,7 @@ node --test scripts/rubric/__tests__/*.test.mjs
 | `src/lib/constants.js` | **唯一枚举源**（状态机、角色、归因分类等） |
 | `src/App.jsx` | hash 路由表 + 身份加载 + 学员区/公开路由分支 |
 | `src/components/AppShell.jsx` | 员工端外壳与导航（学员端不用它） |
-| `functions/api/index.js` | Event 云函数入口：路由表 + 外壳（160 行，≤300 达标；handler 与基础设施已迁出） |
+| `functions/api/index.js` | Event 云函数入口：路由表 + 外壳（173 行，≤300 达标；handler 与基础设施已迁出；含定时触发器队列推进分支） |
 | `functions/api/handlers/admin.js` | 后台/身份 handler 组（班级/学员/用户/统计/健康检查/状态迁移/单题提交，依赖注入） |
 | `functions/api/handlers/model.js` | 模型/配置/OCR handler 组（注册表读写、`config.model.*`、运行时解析、连通性测试、`ocr.recognize`，依赖注入） |
 | `functions/api/handlers/report.js` | 报告 handler 组（`report.paper.get` 整卷数据包、`report.grade.generate`、`report.ai.*`，依赖注入） |

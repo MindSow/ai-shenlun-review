@@ -41,7 +41,7 @@ const rubricHandlers = require('./handlers/rubric').createRubricHandlers({ ...ru
 const { handleRubricImport, handleRubricList, handleRubricGet, resolveRubricBind } = rubricHandlers
 Object.assign(runtimeDeps, rubricHandlers)
 const paperHandlers = require('./handlers/paper').createPaperHandlers({ ...runtimeDeps })
-const { handlePaperList, handlePaperGet, handlePaperCreate, handlePaperUpdate, handlePaperDelete, handlePaperRecycleList, handlePaperRestore, handlePaperPurge, draftRound3, draftRuleFromRaw, sanitizeDraftRubric, draftIsPending, draftIssueReport, draftRuleGroups, draftRubricIdFor, nextRubricVersionForId, draftQuestionNoDuplicated, handleQuestionDraftSave, handleQuestionFinalize, handleQuestionCreate, handleQuestionUpdate, handleQuestionList, buildQuestionStats, handleQuestionGet, handleAssignmentGet, handleAssignmentCreate, handlePaperAssignmentCreate, mergeAssignmentWithQuestion, handleAssignmentList, enrichSubmissionItems, reportQuestionSortKey, computeDiff, syncPaperParentRollup, handlePaperSubmissionGet, handlePaperProcessingIssues, handlePaperProcessingRetry, handlePaperSubmissionDelete, handlePaperSubmissionRestore, handlePaperSliceReorder, countSubmissionsByState, averageReviewSeconds, statsForStudent, statsForTeacher, statsForAdmin } = paperHandlers
+const { handlePaperList, handlePaperGet, handlePaperCreate, handlePaperUpdate, handlePaperDelete, handlePaperRecycleList, handlePaperRestore, handlePaperPurge, draftRound3, draftRuleFromRaw, sanitizeDraftRubric, draftIsPending, draftIssueReport, draftRuleGroups, draftRubricIdFor, nextRubricVersionForId, draftQuestionNoDuplicated, handleQuestionDraftSave, handleQuestionFinalize, handleQuestionCreate, handleQuestionUpdate, handleQuestionList, buildQuestionStats, handleQuestionGet, handleAssignmentGet, handleAssignmentCreate, handlePaperAssignmentCreate, mergeAssignmentWithQuestion, handleAssignmentList, enrichSubmissionItems, reportQuestionSortKey, computeDiff, syncPaperParentRollup, handlePaperSubmissionGet, handlePaperProcessingIssues, handlePaperProcessingRetry, handlePaperProcessingQueueTick, handlePaperSubmissionDelete, handlePaperSubmissionRestore, handlePaperSliceReorder, countSubmissionsByState, averageReviewSeconds, statsForStudent, statsForTeacher, statsForAdmin } = paperHandlers
 Object.assign(runtimeDeps, paperHandlers)
 const adminHandlers = require('./handlers/admin').createAdminHandlers({ ...runtimeDeps })
 const { handleHealth, handleUserMe, handleTransition, handleSubmissionCreate, handleClassList, handleClassCreate, handleClassMembers, handleStats, handleClassInviteCode, handleClassAddStudent, handleStudentList, handleStudentSetStatus, handleStudentLogin, handleStudentMe, handleStudentLogout } = adminHandlers
@@ -138,6 +138,14 @@ async function main(event, context) {
   let action = ''
 
   try {
+    // 定时触发器（cloudbaserc.json 的 api.triggers，type=timer）：事件里没有 action，
+    // 这里直接转给队列推进 handler；不进入 HANDLERS 表（不新增对外 action，不破契约）。
+    const isTimer = evt.Type === 'Timer' || typeof evt.TriggerName === 'string' || typeof evt.TriggerTime === 'string'
+    if (isTimer && !evt.action) {
+      action = '(timer)'
+      return await handlePaperProcessingQueueTick(isPlainObject(evt.payload) ? evt.payload : {})
+    }
+
     action = typeof evt.action === 'string' ? evt.action.trim() : ''
     const payload = isPlainObject(evt.payload) ? evt.payload : {}
 

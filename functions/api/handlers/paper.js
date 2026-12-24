@@ -2880,6 +2880,40 @@ async function handlePaperProcessingIssues(payload) {
   })
 }
 
+/**
+ * 定时触发器（cloudbaserc.json 的 api.triggers[].type=timer，每 60s 一次）：
+ * 让整卷后台处理队列在没有学员/老师访问时也能自己往前走——并行发多个 paper.processing.queue 调用，
+ * 让平台按并发起多个 student-api 实例（实例之间靠 paperBgLeaseFresh 租约去重，同一实例由 workerRunning 跳过）。
+ * 不经过 HANDLERS 表：定时事件没有 action，由 index.js 的 main 识别后直接调用本函数。
+ */
+async function handlePaperProcessingQueueTick(payload) {
+  const fans = Math.min(Math.max(Number(payload && payload.fanout) || 4, 1), 5)
+  const waitMs = Math.min(Math.max(Number(payload && payload.wait_ms) || 20000, 5000), 25000)
+  const startedAt = Date.now()
+  const calls = []
+  for (let i = 0; i < fans; i += 1) {
+    calls.push(
+      kickStudentPaperQueue(waitMs).catch(function () {
+        return null
+      })
+    )
+  }
+  const results = await Promise.all(calls)
+  const okCount = results.filter(function (r) {
+    return r && r.ok !== false
+  }).length
+  return ok({
+    fanout: fans,
+    wait_ms: waitMs,
+    started: okCount,
+    results: results.map(function (r) {
+      if (!r) return null
+      return { ok: r.ok !== false, processed: Number(r.processed) || 0, failed: Number(r.failed) || 0, pending: r.pending === undefined ? null : r.pending }
+    }),
+    elapsed_ms: Date.now() - startedAt
+  })
+}
+
 /** 管理端/老师端：重试整卷后台处理（重置失败次数并由服务端重新推进一段） */
 async function handlePaperProcessingRetry(payload) {
   const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
@@ -3371,6 +3405,7 @@ async function statsForAdmin() {
     handlePaperSubmissionGet,
     handlePaperProcessingIssues,
     handlePaperProcessingRetry,
+    handlePaperProcessingQueueTick,
     handlePaperSubmissionDelete,
     handlePaperSubmissionRestore,
     handlePaperSliceReorder,
