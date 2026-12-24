@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { tree } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -257,7 +258,7 @@ test('采分点管理顶部页签切换（Ant Design Tabs）：可复用 / 不�
 })
 
 test('学员通道返回作业时带上试卷的给定资料', () => {
-  const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
+  const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions') + '\n' + read('functions/student-api/server.js')
   assert.match(SERVER, /attachPaperMaterial/, '缺少试卷资料补全')
   assert.match(SERVER, /loadPaperRow/, '缺少试卷读取')
   assert.match(SERVER, /tableOf\('papers'\)/, '学员通道未查询试卷表')

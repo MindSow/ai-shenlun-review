@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { tree } from './_helpers/source.mjs'
 import {
   buildPaperReports,
   stageForScore,
@@ -21,7 +22,7 @@ function read(rel) {
 }
 
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js') + '\n' + read('functions/api/handlers/submission.js')
-const STUDENT_SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
+const STUDENT_SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions') + '\n' + read('functions/student-api/server.js')
 const CLIENT = read('src/lib/api.js')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
 const PAPER_REPORTS = read('src/components/PaperReports.jsx') + '\n' + read('src/features/report/paperReportsView.jsx')

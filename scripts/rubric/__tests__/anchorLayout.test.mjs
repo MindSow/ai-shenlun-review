@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { tree } from './_helpers/source.mjs'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -327,7 +328,7 @@ test('腾讯云 OCR 客户端：主引擎走 GeneralHandwritingOCR，副引擎�
 /* 学员端接入（静态契约：影子优先、失败不阻断、密钥不下发）                        */
 /* ========================================================================== */
 
-const ACTIONS = read('functions/student-api/actions.js')
+const ACTIONS = read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions')
 const KERNEL = read('functions/student-api/kernel.js')
 
 test('接入契约：探针挂在视觉归属之后，mode 默认 off，失败只写审计不阻断视觉链路', () => {

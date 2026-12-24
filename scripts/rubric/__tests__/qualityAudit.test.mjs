@@ -11,6 +11,7 @@ import { parseRubricBlock, cleanPaperSource } from '../../../src/features/paper/
 import { parsePaperDocument, validateStructuredPaper, inferQuestionTypeFromText } from '../../../src/features/paper/paperDocImport.js'
 import { suggestMaterialScope } from '../../../src/features/rubric/taxonomy.js'
 import * as paperPack from '../../../src/features/paper/paperPack.js'
+import { tree } from './_helpers/source.mjs'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -188,7 +189,7 @@ test('后端安全修复静态核对：审核鉴权、初始化管理员、密�
   assert.match(api, /RUBRIC_SNAPSHOT_MISMATCH/)
   assert.match(api, /function teacherClassScopeError/)
   assert.match(api, /const totalInferred = force &&/)
-  const server = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
+  const server = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions') + '\n' + read('functions/student-api/server.js')
   assert.match(server, /const TEACHER_ONLY_FIELDS = \[/)
   assert.match(server, /'rubric_draft'/)
   assert.match(server, /STUDENT_DISABLED/)

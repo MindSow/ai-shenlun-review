@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { tree } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -27,7 +28,7 @@ function read(rel) {
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js')
 const CLIENT = read('src/lib/api.js')
 const APP = read('src/App.jsx')
-const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + read('functions/student-api/server.js')
+const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions') + '\n' + read('functions/student-api/server.js')
 const RC = JSON.parse(read('cloudbaserc.json'))
 
 /* ========================================================================== */

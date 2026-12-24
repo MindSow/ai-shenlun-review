@@ -392,13 +392,13 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   ]) {
     assert.match(SERVER, new RegExp("'" + action.replace(/\./g, '\\.') + "': \\{ handler: actionPaperSubmission"), action + ' 注册学员端接口')
   }
-  const viewFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionView'), SERVER.indexOf('async function actionPaperSubmissionCreate'))
+  const viewFn = fnSource('actionPaperSubmissionView', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(viewFn, /requireStudent\(payload\)/, '整卷视图必须校验学员 token')
-  const createFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionCreate'), SERVER.indexOf('async function actionPaperSubmissionPageAdd'))
+  const createFn = fnSource('actionPaperSubmissionCreate', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(createFn, /requireStudent\(payload\)/)
   assert.match(createFn, /PAPER_NOT_FULLY_PUBLISHED/, '整卷未全部发布给班级时拒绝整份提交')
 
-  const pageFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionPageAdd'), SERVER.indexOf('async function actionPaperSubmissionPageUpdate'))
+  const pageFn = fnSource('actionPaperSubmissionPageAdd', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(pageFn, /requireStudent\(payload\)/)
   assert.match(pageFn, /MAX_PAPER_PAGES/, '整卷页数上限')
   assert.match(pageFn, /parseImageDataUrl\(payload\.image_data\)/, '整卷图片必须校验格式与魔数')
@@ -408,7 +408,7 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(pageFn, /paperParentResetSplitPatch/, '追加图片后重置旧切分')
   assert.match(pageFn, /discardPaperChildren/, '追加图片后旧子提交作废')
 
-  const updateFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionPageUpdate'), SERVER.indexOf('async function actionPaperSubmissionPageRemove'))
+  const updateFn = fnSource('actionPaperSubmissionPageUpdate', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(updateFn, /requireStudent\(payload\)/, '旋转/裁剪更新必须校验学员 token')
   assert.match(updateFn, /PAPER_PAGE_ROLE_DERIVED/, '只允许修改整卷原件，不允许改派生切片')
   assert.match(updateFn, /parseImageDataUrl\(payload\.image_data\)/, '更新图片必须校验格式与魔数')
@@ -418,19 +418,19 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(updateFn, /paperParentResetSplitPatch\(parentData\)/, '重置父提交切分标记')
   assert.match(updateFn, /'page_updated'/, '记录图片更新事件')
 
-  const removeFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionPageRemove'), SERVER.indexOf('async function actionPaperSubmissionSplit'))
+  const removeFn = fnSource('actionPaperSubmissionPageRemove', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(removeFn, /requireStudent\(payload\)/)
   assert.match(removeFn, /is_deleted: true, deleted_at: at/, '删除原图为软删除')
   assert.match(removeFn, /page_no: nextNo, upload_seq: nextNo/, '删除后剩余页重排页序')
   assert.match(removeFn, /'page_removed'/, '记录删除页事件')
   assert.match(removeFn, /paperParentResetSplitPatch\(parentData\)/, '删除后重置旧切分')
 
-  const splitFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionSplit'), SERVER.indexOf('async function actionPaperSubmissionSubmit'))
+  const splitFn = fnSource('actionPaperSubmissionSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitFn, /planPageSplits\(/, '按题切分走纯逻辑校验（支持一图多题/按题裁切）')
   assert.match(splitFn, /loadPaperSourcePages\(db, pagesTable, parentId\)/, '切分只读整卷原件页')
   assert.match(splitFn, /applyPaperSplit\(/, '手动切分与自动提交共用落库函数')
   assert.match(splitFn, /autoOrientPaperPages\(db, pagesTable, events, ctx, pages, splits\)/, '兼容的手动切分端点仍在切分前自动转正')
-  const applySplitFn = SERVER.slice(SERVER.indexOf('async function applyPaperSplit'), SERVER.indexOf('async function buildPaperSubmissionView'))
+  const applySplitFn = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(applySplitFn, /PAPER_PAGE_ROLE_DERIVED/, '切分生成派生的题目切分页')
   assert.match(applySplitFn, /source_page_id: entry\.page_id/, '派生页记录来源整卷页')
   assert.match(applySplitFn, /const splitCropOf = function \(crop\) \{[\s\S]{0,600}padVisionCrop\(crop, 0\.035\)/, '派生切片落库前外扩 3.5% 包含作答框边框')
@@ -441,7 +441,7 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(applySplitFn, /paperSubmissionLib\.PAPER_CHILD_MODE/, '生成逐题切分子提交')
   assert.match(applySplitFn, /discardPaperChildren\(db, submissions, parentId\)/, '重建切分前作废旧子提交')
   // 提交（v0.1.185 起）：只把图片写库并把父提交置为待初批，立即返回成功；识别/切图由后台处理
-  const submitFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionSubmit'), SERVER.indexOf('async function actionPaperSubmissionFinalize'))
+  const submitFn = fnSource('actionPaperSubmissionSubmit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(submitFn, /requireStudent\(payload\)/)
   assert.match(submitFn, /state: 'queued_initial'/, '提交把父提交置为待初批')
   assert.match(submitFn, /auto_processing: \{[\s\S]{0,200}status: 'queued'/, '提交通过质量检查后进入后台处理队列')
@@ -451,7 +451,7 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(submitFn, /paperQualityLib\.analyzeImageQuality\(String\(qpd\.image_data \|\| ''\)\)/, '提交前再次逐页做质量检查（清晰度等）')
   assert.ok(!/autoAnalyzePaperPages|callVisionJson|rotateAndTrimJpegDataUrl|applyPaperSplit\(/.test(submitFn), '提交接口不调用视觉模型、不切图（后台队列处理）')
   // 后台收尾（finalize）：全部页面识别完成后按题切分，子提交直接进入待初批
-  const finalizeFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionFinalize'), SERVER.indexOf('async function actionPaperSubmissionProcessError'))
+  const finalizeFn = fnSource('actionPaperSubmissionFinalize', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(finalizeFn, /requireStudent\(payload\)/)
   assert.match(finalizeFn, /split_done === true/, '已切分过的记录幂等返回')
   assert.match(finalizeFn, /storedModelResults/, '读取各页已固化的视觉识别结果')
@@ -466,19 +466,18 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(finalizeFn, /childState: 'queued_initial'/, '子提交直接进入待初批')
   assert.match(finalizeFn, /auto_processing: autoReport/, '后台处理结果写回父提交')
   assert.match(SERVER, /'paper\.submission\.finalize': \{ handler: actionPaperSubmissionFinalize, anonymous: false \}/, '注册后台切分收尾接口')
-  const processErrFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionProcessError'), SERVER.indexOf('async function actionPaperSubmissionAutoPage'))
+  const processErrFn = fnSource('actionPaperSubmissionProcessError', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(processErrFn, /requireStudent\(payload\)/, '记录后台处理失败也校验学员 token')
   assert.match(processErrFn, /status: 'failed'/, '后台处理失败原因写入记录')
   assert.match(SERVER, /'paper\.submission\.processError': \{ handler: actionPaperSubmissionProcessError, anonymous: false \}/, '注册后台处理失败记录接口')
   assert.match(applySplitFn, /readyState === 'queued_initial'/, '后台切分的子提交直接以待初批创建')
   assert.match(SERVER, /'paper\.submission\.checkImage': \{ handler: actionPaperSubmissionCheckImage, anonymous: false \}/, '注册提交前图片质量检查接口')
-  const checkFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionCheckImage'), SERVER.indexOf('async function actionPaperSubmissionPageAdd'))
+  const checkFn = fnSource('actionPaperSubmissionCheckImage', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(checkFn, /requireStudent\(payload\)/, '质量检查接口校验学员 token')
   assert.match(checkFn, /paperQualityLib\.analyzeImageQuality\(parsed\.dataUrl\)/, '质量检查由服务端解码像素判断')
   assert.match(checkFn, /quality\.reasons/, '返回质量失败明细')
   assert.match(SERVER, /'paper\.submission\.autoPage': \{ handler: actionPaperSubmissionAutoPage, anonymous: false \}/, '兼容的逐页预处理接口仍保留')
-  const autoStart = SERVER.indexOf('async function actionPaperSubmissionAutoPage')
-  const autoPageFn = SERVER.slice(autoStart, SERVER.indexOf('\nmodule.exports', autoStart))
+  const autoPageFn = fnSource('actionPaperSubmissionAutoPage', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(autoPageFn, /autoAnalyzePaperPages\(db, pagesTable, events, ctx, info, \[target\], \{ allowVision: true \}\)/, '逐页预处理每次只处理一页（含视觉模型）')
   assert.match(autoPageFn, /requireStudent\(payload\)/, '逐页预处理校验学员 token')
   assert.match(autoPageFn, /autoPageState !== 'draft' && autoPageState !== 'queued_initial'/, '草稿与已提交待处理记录才允许逐页预处理')
@@ -488,7 +487,7 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   assert.match(read('src/lib/api.js'), /export const removePaperSubmission = \(paperSubmissionId\) =>[\s\S]{0,180}'paper\.submission\.remove'/, '前端封装删除整卷提交记录')
   assert.match(SERVER, /'paper\.submission\.remove': \{ handler: actionPaperSubmissionRemove, anonymous: false \}/, '学员删除整卷提交记录路由')
   assert.match(SERVER, /async function actionPaperSubmissionRemove\(payload\)/, '学员删除整卷提交记录实现')
-  const removePaperFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionRemove'), SERVER.indexOf('async function actionPaperSubmissionSplit'))
+  const removePaperFn = fnSource('actionPaperSubmissionRemove', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(removePaperFn, /requireStudent\(payload\)/, '删除整卷提交校验学员 token')
   assert.match(removePaperFn, /String\(data\.student_uid \|\| ''\) !== ctx\.uid/, '只能删除自己的提交')
   assert.match(removePaperFn, /STUDENT_REMOVABLE_STATES/, '仅允许删除未终审/未出报告的提交')
@@ -594,8 +593,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.ok(!/tickPaperSubmission|retryPaperBackground/.test(CLIENT), '前端不再封装学员侧后台处理推进/重试接口')
   assert.ok(!/tickPaperSubmission|retryPaperBackground/.test(STUDENT_DETAIL + STUDENT_SUBMIT), '学员界面不再轮询/重试后台处理')
   // 服务端后台队列：独立于学员端，按列表并发处理
-  const bgStart = SERVER.indexOf('async function runPaperBackgroundProcessing')
-  const bgSrc = SERVER.slice(bgStart, SERVER.indexOf('\n/** 扫描后台队列待处理任务', bgStart))
+  const bgSrc = fnSource('runPaperBackgroundProcessing', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(bgSrc, /const batch = pendingPages\.slice\(0, PAPER_BG_PAGE_CONCURRENCY\)/, '单份整卷每批最多并发 2 页')
   assert.match(bgSrc, /autoAnalyzePaperPages\(db, pagesTable, events, ctx, info, \[page\], \{\s*allowVision: true\s*\}\)/, '服务端逐页调用视觉模型识别方向与题目')
   assert.match(bgSrc, /planAutoAssignments\(\{/, '全部页面就绪后统一做题目归属')
@@ -614,8 +612,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   // 重试必须真正重新识别：清空旧题目归属结果（保留已转正/去边图片与方向记录），否则旧 map 会让重试必然再次失败
   assert.match(SERVER, /async function paperBgResetAssignments\(db, pagesTable, pages, options\)/, '提供重置题目归属结果的后台函数')
   assert.match(SERVER, /auto_assign_checked: false,[\s\S]{0,160}auto_assign_source: '',[\s\S]{0,120}auto_question_map: \[\]/, '重置归属标记与旧识别 map，但不改图片/方向记录')
-  const bgRunStart = SERVER.indexOf('async function runPaperBackgroundProcessing')
-  const bgRunSrc = SERVER.slice(bgRunStart, SERVER.indexOf('\n/** 扫描后台队列待处理任务', bgRunStart))
+  const bgRunSrc = fnSource('runPaperBackgroundProcessing', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(bgRunSrc, /if \(opts\.resplit === true\) \{[\s\S]{0,160}paperBgResetAssignments\(db, pagesTable, pages, \{ resetOrientation: true \}\)/, '显式重新切分才重置全部页方向并重新判断')
   assert.match(bgRunSrc, /\(opts\.resetAttempts === true \|\| opts\.resetAssignments === true\) &&[\s\S]{0,80}pendingPages\.length === 0[\s\S]{0,160}paperBgResetAssignments\(db, pagesTable, pages, \{ resetOrientation: false \}\)/, '失败重试只在所有页已识别（失败在最终归属/切分阶段）时清空归属，保留已转正方向')
   assert.match(bgRunSrc, /if \(processingDeadline && Date\.now\(\) >= processingDeadline\) break/, '到预算不再开始新一批页面，避免单次调用超过函数时限')
@@ -647,7 +644,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   const manualResetMatches = bgRunSrc.match(/paperBgResetAssignments\(db, pagesTable, pages, \{ resetOrientation: true \}\)/g) || []
   const uncoveredResetMatches = bgRunSrc.match(/paperBgResetAssignments\(db, pagesTable, pages\)/g) || []
   assert.ok(manualResetMatches.length >= 1 && uncoveredResetMatches.length >= 1, '手动重试 + 未覆盖失败后都会清空旧结果以便下次重新识别')
-  const resetFn = SERVER.slice(SERVER.indexOf('async function paperBgResetAssignments'), SERVER.indexOf('async function paperBgSupplementUncovered'))
+  const resetFn = fnSource('paperBgResetAssignments', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(resetFn, /const resetOrientation = opts\.resetOrientation === true/, '重置按需重判方向（手动重试开启）')
   assert.match(resetFn, /if \(resetOrientation\) \{[\s\S]{0,200}orientation_checked = false/, '手动重试同时重置方向检测记录')
   assert.ok(!/image_data/.test(resetFn), '重置不改图片数据')
@@ -656,7 +653,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.ok(!/resumePendingPaperProcessing\(2\)/.test(SERVER), '学员读取整卷视图不触发后台处理')
   assert.match(SERVER, /'paper\.processing\.kick': \{ handler: actionPaperProcessingKick, anonymous: true \}/, '注册内部推进接口（HMAC 签名）')
   assert.match(SERVER, /'paper\.processing\.queue': \{ handler: actionPaperProcessingQueue, anonymous: true \}/, '注册内部队列推进接口（HMAC 签名）')
-  const kickFn = SERVER.slice(SERVER.indexOf('function paperInternalSecret'), SERVER.indexOf('\nmodule.exports', SERVER.indexOf('function paperInternalSecret')))
+  const kickFn = fnSource('paperInternalSecret', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('paperInternalSign', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('paperInternalVerify', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('actionPaperProcessingKick', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('actionPaperProcessingQueue', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(kickFn, /OPEN_SES_APP_SECRET/, '内部通道用应用密钥做签名')
   assert.match(kickFn, /createHmac\('sha256'/, '内部通道用 HMAC 签名校验')
   assert.match(kickFn, /timingSafeEqual/, '签名比较用常量时间比较')
@@ -947,24 +944,21 @@ test('整卷自动处理：可选去除边缘留白/桌面 + 旋转后裁切坐�
 
 test('切分前自动转正接入后端：先校验不合法不旋转、转正后同步 crop、提交要求全部页已检测', () => {
   assert.match(SERVER, /const paperOrientationLib = studentModelModule\.paperOrientation/, 'student-api 经领域模块门面引入方向判断库')
-  const splitFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionSplit'), SERVER.indexOf('async function actionPaperSubmissionSubmit'))
+  const splitFn = fnSource('actionPaperSubmissionSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitFn, /const prePlan = paperSubmissionLib\.planPageSplits\(/, '切分前先校验原始请求（不合法不触发旋转等副作用）')
   assert.match(splitFn, /await autoOrientPaperPages\(db, pagesTable, events, ctx, pages, splits\)/, '切分前自动判断方向并转正')
   assert.match(splitFn, /splits: orientation\.splits/, '使用旋转后同步换算的裁切坐标切分')
-  const applySplitFn = SERVER.slice(SERVER.indexOf('async function applyPaperSplit'), SERVER.indexOf('async function buildPaperSubmissionView'))
+  const applySplitFn = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(applySplitFn, /orientation_report: orientationReport/, '父提交保存方向检测报告')
   assert.match(splitFn, /orientation\.report/, '手动切分把方向报告传给落库函数')
   assert.match(splitFn, /auto_orientation: \{/, '切分返回自动方向结果')
-  const finalizeFn = SERVER.slice(SERVER.indexOf('async function actionPaperSubmissionFinalize'), SERVER.indexOf('async function actionPaperSubmissionProcessError'))
+  const finalizeFn = fnSource('actionPaperSubmissionFinalize', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(finalizeFn, /orientation_checked === true/, '后台切分前检查整卷原图已完成方向检测')
   assert.match(finalizeFn, /pd\.orientation_checked === true/, '页面未完成方向检测时不切分')
   assert.match(finalizeFn, /AUTO_ANALYZE_NOT_READY/, '未完成检测/识别时明确待重试，不猜测方向')
 
   // 批次 0：跨段切片加锚点守卫 —— 两个锚点必须都在（拆分搬走后不返回空串、否定断言不会对空串恒真）
-  const orientStart = SERVER.indexOf('async function readOrientationVisionRuntime')
-  const orientEnd = SERVER.indexOf('async function actionPaperSubmissionView')
-  assert.ok(orientStart >= 0 && orientEnd > orientStart, '方向检测段锚点存在（readOrientationVisionRuntime … actionPaperSubmissionView）')
-  const orientFn = SERVER.slice(orientStart, orientEnd)
+  const orientFn = fnSource('readOrientationVisionRuntime', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('orientationThinkingPatch', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('requestOrientationFromVision', ['functions/student-api/actions', 'functions/student-api']) + '\n' + fnSource('autoOrientPaperPages', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(orientFn, /readOrientationVisionRuntime\(\)/, '优先读取 OCR 视觉模型配置')
   assert.match(orientFn, /model_registry_config/, '从模型注册表读取 ocr_vision 绑定')
   assert.match(orientFn, /OCR_VISION_ENDPOINT/, '未绑定回退 OCR_VISION_* 环境变量')
@@ -1191,7 +1185,7 @@ test('作答图片按页懒加载：接口不下发多页 base64，page.image �
   const pageViewKernel = read('functions/api/lib/shared/backend/submission/pageView.js')
   assert.match(pageViewKernel, /delete out\.image_data/, 'stripPageImage 去掉 image_data')
   assert.match(pageViewKernel, /out\.has_image = hasImage/, 'stripPageImage 保留 has_image 标记')
-  const serverPageView = SERVER.slice(SERVER.indexOf('function pageForView'), SERVER.indexOf('function pageForView') + 400)
+  const serverPageView = fnSource('pageForView', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(serverPageView, /sharedPageView\.pageForView\(page\)/, 'pageForView 委托共享页面投影内核')
   assert.match(API, /'paper\.submission\.get': handlePaperSubmissionGet,[\s\S]{0,400}'page\.image': handlePageImageGet,/, 'api 注册单页图片接口')
   const staffImageFn = nextFn(API, 'handlePageImageGet')
@@ -1354,7 +1348,7 @@ test('后台处理失败只通知管理员与老师：失败列表/重试接口�
   const apiIndex = read('functions/api/index.js')
   assert.match(apiIndex, /'paper\.processing\.issues': handlePaperProcessingIssues/, '注册失败列表路由')
   assert.match(apiIndex, /'paper\.processing\.retry': handlePaperProcessingRetry/, '注册失败重试路由')
-  assert.match(read('functions/student-api/actions.js'), /resetAttempts: payload\.reset_attempts === true/, '内部推进支持重置失败次数')
+  assert.match(SERVER, /resetAttempts: payload\.reset_attempts === true/, '内部推进支持重置失败次数')
   const adminOps = read('src/pages/admin/AdminOps.jsx')
   // 管理端运行状态页必须同时导入 antd 组件与接口封装，否则整页渲染/加载会抛 ReferenceError 白屏
   assert.match(adminOps, /import \{ Alert, Button, Card, Checkbox, Popconfirm, Space, Table, Tag, Typography \} from 'antd'/, '运行状态页导入 Alert/Space/Popconfirm（失败提醒与恢复卡片使用）')
@@ -1375,13 +1369,13 @@ test('后台处理失败只通知管理员与老师：失败列表/重试接口�
   assert.match(read('src/lib/api.js'), /export const getPaperProcessingIssues = \(\) =>[\s\S]{0,160}'paper\.processing\.issues'/, '前端封装失败列表接口')
   assert.match(read('src/lib/api.js'), /export const retryPaperProcessingIssue = \(submissionId\) =>[\s\S]{0,160}'paper\.processing\.retry'/, '前端封装失败重试接口')
   // 重新切分（老师端）与保护
-  const resplitGuard = SERVER.slice(SERVER.indexOf('async function paperBgResplitGuard'), SERVER.indexOf('async function runPaperBackgroundProcessing'))
+  const resplitGuard = fnSource('paperBgResplitGuard', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(resplitGuard, /async function paperBgResplitGuard\(db, submissions, parentId\)/, '提供重新切分保护检查')
   assert.match(resplitGuard, /state !== 'queued_initial' && state !== 'draft'/, '已开始批改的子提交阻止重切')
   assert.match(resplitGuard, /String\(d\.answer_text \|\| ''\)\.trim\(\)\.length > 0/, '已有作答文本阻止重切')
   assert.match(resplitGuard, /Boolean\(d\.ai_snapshot\)/, '已有 AI 快照阻止重切')
   assert.match(resplitGuard, /PAPER_RESPLIT_LOCKED/, '返回明确锁定错误')
-  const runResplit = SERVER.slice(SERVER.indexOf('async function runPaperBackgroundProcessing'), SERVER.indexOf('\n/** 扫描后台队列待处理任务'))
+  const runResplit = fnSource('runPaperBackgroundProcessing', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(runResplit, /if \(opts\.resplit !== true\) return \{ ok: true, skipped: true, done: true, pending: 0 \}/, '非重新切分请求对已切分记录保持幂等跳过')
   assert.match(runResplit, /const guard = await paperBgResplitGuard\(db, submissions, id\)/, '重新切分先做保护检查')
   assert.match(runResplit, /await discardPaperChildren\(db, submissions, id\)/, '重新切分作废旧子提交')
@@ -1472,7 +1466,7 @@ test('后台批阅只展示裁切后的切片图并支持点击预览（切片�
 test('重试重新转正且不重复裁边；多块补救不跨题误配；相邻/重叠 crop 自动合并防一题切片过多', () => {
   const orientation = require('../../../functions/student-api/lib/shared/backend/imaging/paperOrientation.js')
   const autoAssign = require('../../../functions/student-api/lib/shared/backend/imaging/paperAutoAssign.js')
-  const bgRunSrc = SERVER.slice(SERVER.indexOf('async function runPaperBackgroundProcessing'), SERVER.indexOf('\n/** 扫描后台队列待处理任务'))
+  const bgRunSrc = fnSource('runPaperBackgroundProcessing', ['functions/student-api/actions', 'functions/student-api'])
   // 原图保留：上传时保存 original_image_data，重新切分/重试都从原图重新派生（不再把处理结果当原图）
   assert.match(SERVER, /original_image_data: parsedImage\.dataUrl/, '整卷上传保存原始作答图片')
   assert.match(SERVER, /const pristineImage = String\(base\.original_image_data \|\| base\.image_data \|\| ''\)/, '后台识别优先从原图派生')
@@ -1537,7 +1531,7 @@ test('重试重新转正且不重复裁边；多块补救不跨题误配；相�
   assert.match(prompt, /只标注确实出现在本页的题目/, '禁止在未出现的页面重复标注题目')
   assert.match(prompt, /一题多块仅限这两块/, '一题多块必须有明确分隔')
 
-  const suppSrc = SERVER.slice(SERVER.indexOf('async function paperBgSupplementUncovered'), SERVER.indexOf('async function runPaperBackgroundProcessing'))
+  const suppSrc = fnSource('paperBgSupplementUncovered', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(suppSrc, /const overlapRatio = function \(a, b\)/, '补救用重叠比例做去重/冲突判断')
   assert.match(suppSrc, /const isEssayLike = function \(q\)/, '作文类题目才允许多页补救')
   assert.match(suppSrc, /requestAutoAnalyzeFromVision\(runtime, dataUrl, allPublished\)/, '补救用完整题目清单重新识别（不给子集题单）')
@@ -1647,16 +1641,16 @@ test('切片外扩与边框提示（服务端行为）：padVisionCrop 3.5% 外�
     }
   })
   assert.equal(raw.assignments.length, 2, '两块分开的作答框保持两个切片，不因外扩合并')
-  const splitSource = SERVER.slice(SERVER.indexOf('async function applyPaperSplit'), SERVER.indexOf('async function buildPaperSubmissionView'))
+  const splitSource = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitSource, /padVisionCrop\(crop, 0\.035\)/, '落库切片外扩 3.5% 以包含边框与边缘笔迹')
   assert.match(splitSource, /crop: splitCropOf\(entry\.crop\)/, '派生页使用扩边后的 crop')
   assert.match(splitSource, /crop: splitCropOf\(item\.crop\)/, '父提交 page_assignments 同步使用扩边后的 crop')
   // 右/下额外扩边：给定位于照片右边缘附近的作答区，splitCropOf 的右/下边界应大于左/上扩边量，且不越界
-  const splitSrc2 = SERVER.slice(SERVER.indexOf('const splitCropOf = function (crop)'), SERVER.indexOf('const paperId = info.paperId', SERVER.indexOf('const splitCropOf = function (crop)')))
+  const splitSrc2 = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitSrc2, /const extra = 0\.03/, '右/下额外 3% 余量')
   assert.match(splitSrc2, /Math\.min\(1, x0 \+ w0 \+ 0\.035 \+ extra\)/, '右侧边界额外外扩并夹紧 1')
   assert.match(splitSrc2, /Math\.min\(1, y0 \+ h0 \+ 0\.035 \+ extra\)/, '底部边界额外外扩并夹紧 1')
-  const padSrc = SERVER.slice(SERVER.indexOf('function padVisionCrop'), SERVER.indexOf('async function autoAnalyzePaperPages'))
+  const padSrc = fnSource('padVisionCrop', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(padSrc, /const left = Math\.max\(0, x0 - pad\)/, '外扩不越左/上边界')
   assert.match(padSrc, /const right = Math\.min\(1, x0 \+ w0 \+ pad\)/, '外扩不越右/下边界')
 })
@@ -1711,7 +1705,7 @@ test('去水印功能已全部移除：不再做水印检测/擦除/水印提示
   const orientation = require('../../../functions/student-api/lib/shared/backend/imaging/paperOrientation.js')
   const orientationLibSrc = read('shared/backend/imaging/paperOrientation.js')
   const autoAssignSrc = read('shared/backend/imaging/paperAutoAssign.js')
-  const serverSrc = read('functions/student-api/actions.js')
+  const serverSrc = SERVER
   assert.ok(!/eraseWatermarkRgba|ERASE_DEFAULTS|watermarkMaxTrimRatio|isWatermarkWhite|eraseWatermark/i.test(orientationLibSrc), '图片方向库移除水印擦除与水印带裁剪实现')
   assert.equal(orientation.eraseWatermarkRgba, undefined, '不再导出 eraseWatermarkRgba')
   assert.equal(orientation.ERASE_DEFAULTS, undefined, '不再导出 ERASE_DEFAULTS')
@@ -1845,7 +1839,7 @@ test('管理员恢复旧版误删的整卷提交：找回父提交与来源原�
 })
 
 test('后台队列候选扫描不再被历史已完成整卷挤出：按 id 游标分页扫全量再过滤取最旧；整卷批阅页自动轮询待切分记录', () => {
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   const start = server.indexOf('async function listPaperQueueCandidates')
   const end = server.indexOf('async function countPendingPaperQueue', start)
   const fn = server.slice(start, end)
@@ -1866,7 +1860,7 @@ test('后台队列候选扫描不再被历史已完成整卷挤出：按 id 游�
 })
 
 test('待处理队列只装活动任务：完成/失败到上限即离开队列，提交/重切/重试/恢复重新入队', () => {
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   const apiPaper = read('functions/api/handlers/paper.js')
   // 入队/离队生命周期
   assert.match(server, /state: 'queued_initial',\s*queue_active: true,\s*submitted_at: at/, '提交整卷进入队列写 queue_active=true')
@@ -1892,7 +1886,7 @@ test('待处理队列只装活动任务：完成/失败到上限即离开队列�
 })
 
 test('整卷发布题目读取不再被班级历史发布记录挤出：按 id 游标分页读全部班级 assignment 再滤本卷题目', () => {
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   const ctxStart = server.indexOf('async function loadPaperContextForStudent')
   const ctxEnd = server.indexOf('function failPaperContext', ctxStart)
   const fn = server.slice(ctxStart, ctxEnd)
@@ -1903,7 +1897,7 @@ test('整卷发布题目读取不再被班级历史发布记录挤出：按 id �
   assert.ok(!/const assignmentRes = await db\s*\.from\(assignments\)[\s\S]{0,160}\.limit\(200\)\s*\n\s*if \(assignmentRes\.error\)/.test(fn), '不再单次 limit 200 就结束取班级发布记录')
   assert.match(fn, /if \(d\.paper_id && String\(d\.paper_id\) !== safePaperId\) return/, '仍按本卷过滤')
   // 派生页记录来源页是否有原图
-  const serverAll = read('functions/student-api/actions.js')
+  const serverAll = SERVER
   assert.match(serverAll, /source_has_original_image: Boolean\(String\(sourceData\.original_image_data \|\| ''\)\.trim\(\)\)/, '派生切片记录来源页是否保存原图')
 })
 
@@ -1918,7 +1912,7 @@ test('旧版无原图提示：整卷批阅页与切片预览标明原图缺失�
 
 test('历史记录/软删除记录不再挤占固定 limit（学员端与报告聚合）：所有列表/子提交/页面查询先按 id 游标分页再过滤排序截断', () => {
   const kernel = read('functions/student-api/kernel.js')
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   assert.match(kernel, /async function queryAllRows\(db, tableName, apply, maxPages\)/, '学员端提供按 id 游标分页读取全部匹配行的 helper')
   assert.match(kernel, /builder\.order\('id', \{ ascending: true \}\)\.limit\(pageSize\)[\s\S]{0,120}builder\.gt\('id', lastId\)/, '游标分页实现（严格大于上一页最后 id）')
   assert.match(kernel, /if \(rows\.length < pageSize\) break/, '短页结束翻页')
@@ -2001,7 +1995,7 @@ test('历史记录/软删除记录不再挤占固定 limit（API 端）：列表
 test('切图准确性校验层：输出前二次视觉校对 + 校对结果合并 + 同页跨题重叠切开', () => {
   const autoAssign = require('../../../functions/student-api/lib/shared/backend/imaging/paperAutoAssign.js')
   const sharedSrc = read('shared/backend/imaging/paperAutoAssign.js')
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   const questions = [
     { question_id: 'q1', question_no: '第一题', title: '归纳概括' },
     { question_id: 'q2', question_no: '第二题', title: '提出对策' },
@@ -2101,7 +2095,7 @@ test('切图准确性校验层：输出前二次视觉校对 + 校对结果合�
 })
 
 test('质检只做一次：page.add 存 page_quality 缓存、submit 读缓存复核、page.update 改图补质检', () => {
-  const server = read('functions/student-api/actions.js')
+  const server = SERVER
   // page.add：写入前质检，并把结果存进页面数据（供 submit 复用，不重复解码）
   assert.match(server, /page_quality: \{\s*\n\s*passed: pageQuality\.passed === true,/, 'page.add 质检后把结果写入 page_quality')
   // page.update：改图也要重新质检并刷新缓存
