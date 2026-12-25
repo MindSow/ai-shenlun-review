@@ -792,6 +792,7 @@ export default function AdminPapers({ me, onNavigate, route }) {
             dataSource={visiblePaperRows}
             rowKey="key"
             pagination={false}
+            locale={{ emptyText: paperKeyword.trim() ? '没有匹配的试卷，清空搜索关键字试试' : '还没有试卷，先到「添加试卷」建一份' }}
             scroll={{ x: 'max-content' }}
           />
         </Card>

@@ -214,6 +214,7 @@ function ReportDetail({ detail, onRetry, onClose }) {
             scroll={{ x: 'max-content' }}
             style={{ marginBottom: 14 }}
             dataSource={rules}
+            locale={{ emptyText: '本次报告没有逐条规则结果（base.rules 为空）' }}
             columns={[
               { title: '编号', key: 'code', width: 74, render: (_, row) => <span className="mono">{row.code}</span> },
               { title: '判据 / 要点', key: 'criterion', width: 200, render: (_, row) => row.criterion || row.key_node || '—' },

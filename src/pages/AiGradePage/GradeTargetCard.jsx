@@ -152,6 +152,7 @@ export default function GradeTargetCard({
               size="small"
               pagination={false}
               rowKey="code"
+              locale={{ emptyText: '快照里没有逐条取证记录（findings 为空）' }}
               scroll={{ x: 'max-content' }}
               dataSource={(Array.isArray(existingAi.findings) ? existingAi.findings : []).map((f) => {
                 const line = (Array.isArray(existingAi.score_lines) ? existingAi.score_lines : []).find(

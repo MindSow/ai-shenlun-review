@@ -614,6 +614,7 @@ export default function AdminRubrics({ route, me, onNavigate }) {
           dataSource={rubricTemplates.templates || []}
           rowKey={(template) => `${template.template_id}@v${template.template_version}`}
           pagination={false}
+          locale={{ emptyText: '暂无可复用模板，请检查 rubricTemplates.json 是否已随应用发布' }}
           scroll={{ x: 'max-content' }}
         />
         <Collapse
@@ -632,6 +633,7 @@ export default function AdminRubrics({ route, me, onNavigate }) {
                   dataSource={templateRuleRows}
                   rowKey={(rule) => `${rule.template_id}-${rule.template_rule_id}`}
                   pagination={false}
+                  locale={{ emptyText: '该模板没有通用规则明细' }}
                   scroll={{ x: 'max-content' }}
                 />
               )
@@ -704,6 +706,7 @@ export default function AdminRubrics({ route, me, onNavigate }) {
             dataSource={visibleRubricRows}
             rowKey="__rowKey"
             pagination={false}
+            locale={{ emptyText: rubricKeyword.trim() ? '没有匹配的采分点，清空搜索关键字试试' : '还没有入库的采分点，可在下方生成并导入' }}
             scroll={{ x: 'max-content' }}
           />
         </Card>

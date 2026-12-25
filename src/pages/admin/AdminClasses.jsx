@@ -640,6 +640,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
             columns={classColumns}
             dataSource={visibleClasses}
             pagination={false}
+            locale={{ emptyText: classKeyword.trim() ? '没有匹配的班级，清空搜索关键字试试' : '还没有班级，先在上方创建' }}
             rowClassName={(item) => (classIdOf(item) === selectedId ? 'admin-classes__row--active' : '')}
             scroll={{ x: 'max-content' }}
           />
@@ -779,6 +780,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
               columns={studentColumns}
               dataSource={visibleStudents}
               pagination={false}
+              locale={{ emptyText: studentKeyword.trim() ? '没有匹配的学员，清空搜索关键字试试' : '该班级还没有登记学员' }}
               scroll={{ x: 'max-content' }}
             />
           ) : null}

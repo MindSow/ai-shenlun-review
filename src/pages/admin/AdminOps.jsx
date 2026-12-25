@@ -223,6 +223,7 @@ export default function AdminOps({ me, onNavigate }) {
               scroll={{ x: 'max-content' }}
               rowKey="name"
               dataSource={tableRows}
+              locale={{ emptyText: '没有可读的数据表' }}
               columns={[
                 {
                   title: '数据表',

@@ -282,6 +282,7 @@ function AbilityView({ report }) {
             { title: '完成', key: 'check', dataIndex: 'check', width: 60 }
           ]}
           dataSource={ability.tasks.rows}
+          locale={{ emptyText: '本次未生成靶向改进任务' }}
           scroll={{ x: 'max-content' }}
         />
         <Typography.Paragraph type="success" style={{ marginTop: 10, marginBottom: 0 }}>
@@ -333,6 +334,7 @@ function AnalysisView({ report }) {
           rowKey="key"
           columns={scoreColumns}
           dataSource={scoreRows}
+          locale={{ emptyText: '本次没有题目得分明细' }}
         />
       </Card>
 

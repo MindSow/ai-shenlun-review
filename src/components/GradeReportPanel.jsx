@@ -287,6 +287,7 @@ export default function GradeReportPanel({ submissionId, autoGenerate = false, r
             scroll={{ x: 'max-content' }}
             style={{ marginBottom: 12 }}
             dataSource={report.rules || []}
+            locale={{ emptyText: '本次报告没有逐条规则结果' }}
             columns={[
               { title: '编号', key: 'code', width: 80, render: (_, row) => <span className="mono">{row.code}</span> },
               { title: '判据', key: 'criterion', dataIndex: 'criterion', width: 220 },
