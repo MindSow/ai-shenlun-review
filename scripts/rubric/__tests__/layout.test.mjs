@@ -241,7 +241,7 @@ test('assignment.create 发布前强制题目已绑定采分点', () => {
 })
 
 test('采分点管理顶部页签切换（Ant Design Tabs）：可复用 / 不可复用 / 标准类目', () => {
-  assert.match(RUBRICS, /import \{ Tabs \} from 'antd'/, '顶部页签应使用 antd Tabs')
+  assert.match(RUBRICS, /import \{[^}]*\bTabs\b[^}]*\} from 'antd'/, '顶部页签应使用 antd Tabs（可与其他组件合并 import）')
   assert.match(RUBRICS, /<Tabs\s+className="page-tabs"\s+activeKey=\{tab\}\s+onChange=\{setTab\}/, '页签受控于 tab 状态')
   assert.match(RUBRICS, /title="可复用采分点（题型模板）"/, '可复用页签应带完整说明')
   assert.match(RUBRICS, />\s*可复用\s*</, '页签标题应为「可复用」')

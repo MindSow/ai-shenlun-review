@@ -8,7 +8,7 @@
  * 表头常驻 KPI「3 分钟/份」，提醒审核节奏。
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Space, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { AuditOutlined, ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -83,6 +83,9 @@ export default function TeacherQueue({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
   const [state, setState] = useState({ loading: false, error: null, items: [] })
   const [failures, setFailures] = useState({ loading: false, items: [], error: null, busyId: '' })
+  // 队列筛选（前端本地过滤，不改变后端返回与可审核判定）：全部 / 整卷 / 降级 + 关键字（学员/学号/标题/ID）
+  const [queueFilter, setQueueFilter] = useState('all')
+  const [queueKeyword, setQueueKeyword] = useState('')
 
   const loadFailures = useCallback(async () => {
     try {
@@ -154,6 +157,24 @@ export default function TeacherQueue({ route, me, onNavigate }) {
       })
     })
   }, [state.items])
+
+  // 可见行：按筛选态 + 关键字过滤（关键字匹配学员、学号、标题、提交 ID）
+  const visibleRows = useMemo(() => {
+    const kw = String(queueKeyword || '').trim().toLowerCase()
+    return rows.filter((row) => {
+      if (queueFilter === 'paper' && !(row && row.is_paper_group)) return false
+      if (queueFilter === 'degraded') {
+        const degraded = row && row.is_paper_group
+          ? Number(row.paper_degraded_count) > 0
+          : (row && (row.state || row.status)) === SUBMISSION_STATE.MANUAL_PENDING
+        if (!degraded) return false
+      }
+      if (!kw) return true
+      const id = String((row && (row._id || row.id || row.submission_id)) || '')
+      const hay = [row && row.student_name, row && row.student_no, row && row.title, row && row.paper_title, id].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(kw)
+    })
+  }, [rows, queueFilter, queueKeyword])
 
   if (!signedIn) {
     return <LoginRequired me={me} title="登录后查看待审核队列" />
@@ -298,11 +319,37 @@ export default function TeacherQueue({ route, me, onNavigate }) {
             valueStyle={{ fontSize: 22, color: '#1677ff' }}
           />
           <Space size={8} wrap>
-            <Tag color="blue">待审 {items.length} 份</Tag>
-            {paperGroupCount > 0 ? <Tag color="purple">其中整卷 {paperGroupCount} 份</Tag> : null}
-            <Tag color={degradedCount > 0 ? 'red' : 'default'}>
+            <Tag
+              color={queueFilter === 'all' ? 'blue' : 'default'}
+              style={{ cursor: 'pointer' }}
+              onClick={() => setQueueFilter('all')}
+            >
+              待审 {items.length} 份
+            </Tag>
+            {paperGroupCount > 0 ? (
+              <Tag
+                color={queueFilter === 'paper' ? 'purple' : 'default'}
+                style={{ cursor: 'pointer' }}
+                onClick={() => setQueueFilter('paper')}
+              >
+                其中整卷 {paperGroupCount} 份
+              </Tag>
+            ) : null}
+            <Tag
+              color={queueFilter === 'degraded' ? 'red' : degradedCount > 0 ? 'red' : 'default'}
+              style={{ cursor: 'pointer' }}
+              onClick={() => setQueueFilter('degraded')}
+            >
               降级待人工 {degradedCount} 份
             </Tag>
+            <Input.Search
+              allowClear
+              size="small"
+              style={{ width: 240 }}
+              placeholder="搜索学员 / 学号 / 标题 / ID"
+              value={queueKeyword}
+              onChange={(event) => setQueueKeyword(event.target.value)}
+            />
           </Space>
           <Button icon={<ReloadOutlined />} loading={state.loading} onClick={load}>
             刷新队列
@@ -387,7 +434,15 @@ export default function TeacherQueue({ route, me, onNavigate }) {
         />
       ) : null}
 
-      {!state.loading && !state.error && items.length > 0 ? (
+      {!state.loading && !state.error && items.length > 0 && visibleRows.length === 0 ? (
+        <EmptyState
+          message="没有符合筛选条件的提交"
+          hint="请调整筛选或清空搜索关键字；筛选只影响当前列表展示，不改变队列。"
+          action={<Button onClick={() => { setQueueFilter('all'); setQueueKeyword('') }}>清空筛选</Button>}
+        />
+      ) : null}
+
+      {!state.loading && !state.error && items.length > 0 && visibleRows.length > 0 ? (
         <Card styles={{ body: { padding: 0 } }}>
           <Table
             className="teacher-queue__table"
@@ -395,7 +450,7 @@ export default function TeacherQueue({ route, me, onNavigate }) {
               String((item && (item._id || item.id || item.submission_id)) || `row-${index}`)
             }
             columns={columns}
-            dataSource={items}
+            dataSource={visibleRows}
             pagination={false}
             scroll={{ x: 'max-content' }}
           />

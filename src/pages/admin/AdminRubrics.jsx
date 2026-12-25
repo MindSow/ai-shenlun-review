@@ -7,8 +7,7 @@
  * rubric.import 入库并绑定题目；四项校验失败码统一取自 constants 的 VALIDATION_CODE。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Tabs } from 'antd'
-import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Table, Tag, Upload } from 'antd'
+import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Table, Tabs, Tag, Upload } from 'antd'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
@@ -487,6 +486,17 @@ export default function AdminRubrics({ route, me, onNavigate }) {
 
 
 
+  // 已入库采分点搜索（本地过滤：rubric_id / 标题 / 题型 / 来源）
+  const [rubricKeyword, setRubricKeyword] = useState('')
+  const visibleRubricRows = (() => {
+    const kw = String(rubricKeyword || '').trim().toLowerCase()
+    if (!kw) return rubricRows
+    return rubricRows.filter((row) => {
+      const hay = [row.__rowKey, row.title, row.name, row.question_type, row.source, row.rubric_id].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(kw)
+    })
+  })()
+
   const rubricRows = rubrics.map((item, index) => {
     const id = readText(item, ['rubric_id', '_id', 'id', 'code']) || `rubric-${index}`
     return Object.assign({}, item || {}, { __rowKey: id })
@@ -671,13 +681,25 @@ export default function AdminRubrics({ route, me, onNavigate }) {
               </InfoTip>
             </span>
           }
-          extra={<Button onClick={load}>刷新</Button>}
+          extra={
+            <Space size={8}>
+              <Input.Search
+                allowClear
+                size="small"
+                style={{ width: 220 }}
+                placeholder="搜索 rubric_id / 标题 / 题型"
+                value={rubricKeyword}
+                onChange={(event) => setRubricKeyword(event.target.value)}
+              />
+              <Button onClick={load}>刷新</Button>
+            </Space>
+          }
         >
           <Table
             className="table admin-rubrics__table"
             size="small"
             columns={rubricColumns}
-            dataSource={rubricRows}
+            dataSource={visibleRubricRows}
             rowKey="__rowKey"
             pagination={false}
             scroll={{ x: 'max-content' }}

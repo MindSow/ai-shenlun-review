@@ -295,6 +295,25 @@ export default function AdminClasses({ route, me, onNavigate }) {
   }
 
   const classes = classesState.items
+  // 列表搜索（本地过滤）：班级按名称/邀请码；学员按姓名/学号/手机后四位
+  const [classKeyword, setClassKeyword] = useState('')
+  const [studentKeyword, setStudentKeyword] = useState('')
+  const visibleClasses = (() => {
+    const kw = String(classKeyword || '').trim().toLowerCase()
+    if (!kw) return classes
+    return classes.filter((c) => {
+      const hay = [c && (c.name || c.class_name || c.title), c && c.invite_code].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(kw)
+    })
+  })()
+  const visibleStudents = (() => {
+    const kw = String(studentKeyword || '').trim().toLowerCase()
+    if (!kw) return studentsState.items
+    return studentsState.items.filter((s) => {
+      const hay = [s && s.name, s && s.student_no, s && (s.phone_suffix || s.phone_last4 || s.phoneSuffix)].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(kw)
+    })
+  })()
   const members = membersState.items
   const selectedClass = classes.find((item) => classIdOf(item) === selectedId) || null
   const selectedName = selectedClass
@@ -597,9 +616,19 @@ export default function AdminClasses({ route, me, onNavigate }) {
           className="admin-classes"
           title={`班级列表（${classes.length}）`}
           extra={
-            <Button icon={<ReloadOutlined />} loading={classesState.loading} onClick={loadClasses}>
-              刷新
-            </Button>
+            <Space size={8}>
+              <Input.Search
+                allowClear
+                size="small"
+                style={{ width: 200 }}
+                placeholder="搜索班级 / 邀请码"
+                value={classKeyword}
+                onChange={(event) => setClassKeyword(event.target.value)}
+              />
+              <Button icon={<ReloadOutlined />} loading={classesState.loading} onClick={loadClasses}>
+                刷新
+              </Button>
+            </Space>
           }
           styles={{ body: { padding: 0 } }}
           style={{ marginBottom: 16 }}
@@ -609,7 +638,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
             size="middle"
             rowKey={(item, index) => classIdOf(item) || `row-${index}`}
             columns={classColumns}
-            dataSource={classes}
+            dataSource={visibleClasses}
             pagination={false}
             rowClassName={(item) => (classIdOf(item) === selectedId ? 'admin-classes__row--active' : '')}
             scroll={{ x: 'max-content' }}
@@ -621,7 +650,19 @@ export default function AdminClasses({ route, me, onNavigate }) {
         <Card
           className="admin-classes__students"
           title="学员名单（自建身份）"
-          extra={<Typography.Text type="secondary">{selectedName}</Typography.Text>}
+          extra={
+            <Space size={8}>
+              <Input.Search
+                allowClear
+                size="small"
+                style={{ width: 200 }}
+                placeholder="搜索学员 / 学号 / 手机后四位"
+                value={studentKeyword}
+                onChange={(event) => setStudentKeyword(event.target.value)}
+              />
+              <Typography.Text type="secondary">{selectedName}</Typography.Text>
+            </Space>
+          }
           style={{ marginBottom: 16 }}
         >
           <Alert
@@ -736,7 +777,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
               size="small"
               rowKey={(student, index) => String(student._id || student.id || `student-${index}`)}
               columns={studentColumns}
-              dataSource={studentsState.items}
+              dataSource={visibleStudents}
               pagination={false}
               scroll={{ x: 'max-content' }}
             />

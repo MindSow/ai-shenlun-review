@@ -11,7 +11,7 @@
  * 未绑定采分点的题不能发布（后端 assignment.create 强制校验）。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Card, Input, Table, Tabs, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { CheckCircleFilled, FormOutlined, UploadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
@@ -285,6 +285,8 @@ export default function AdminPapers({ me, onNavigate, route }) {
   }
 
   const items = state.items
+  // 试卷库搜索（本地过滤：标题 / 年份 / 地区 / 考试类型 / 试卷 ID）
+  const [paperKeyword, setPaperKeyword] = useState('')
 
   const paperRows = items.map((item) => {
     const paperId = idOf(item)
@@ -304,6 +306,16 @@ export default function AdminPapers({ me, onNavigate, route }) {
       virtual
     }
   })
+
+  const visiblePaperRows = (() => {
+    const kw = String(paperKeyword || '').trim().toLowerCase()
+    if (!kw) return paperRows
+    return paperRows.filter((row) => {
+      const it = row.item || {}
+      const hay = [it.title, it.year, it.province, it.exam_type, row.paperId].filter(Boolean).join(' ').toLowerCase()
+      return hay.includes(kw)
+    })
+  })()
 
   const paperColumns = [
     {
@@ -749,12 +761,24 @@ export default function AdminPapers({ me, onNavigate, route }) {
               全部试卷（{items.length}）
             </Typography.Title>
           }
-          extra={<Button onClick={load}>刷新</Button>}
+          extra={
+            <Space size={8}>
+              <Input.Search
+                allowClear
+                size="small"
+                style={{ width: 220 }}
+                placeholder="搜索试卷 / 年份 / 地区"
+                value={paperKeyword}
+                onChange={(event) => setPaperKeyword(event.target.value)}
+              />
+              <Button onClick={load}>刷新</Button>
+            </Space>
+          }
         >
           <Table
             size="small"
             columns={paperColumns}
-            dataSource={paperRows}
+            dataSource={visiblePaperRows}
             rowKey="key"
             pagination={false}
             scroll={{ x: 'max-content' }}
