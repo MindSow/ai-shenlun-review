@@ -44,6 +44,69 @@ const { readOrientationVisionRuntime, requestOrientationFromVision } = require('
 const { applyPaperSplit } = require('./split')
 
 /**
+ * 并发 B：方向判定 + 题目归属合并为一次视觉调用（省一半调用，1000 并发下最直观的降本）。
+ * 返回 { rotate, orientation:{rotate,confidence,reason}, assign:{confidence,items:[{label,crop}]} }。
+ * 提示词在「当前未转正图」上做方向，crops 也以当前图坐标为准 —— 转正后由调用方用
+ * paperOrientationLib.transformCropForRotation 把 crop 换算到转正图坐标；rotate=0 时无换算。
+ * 仅在 mergedVision !== false 时走这里；失败/不可解析时抛错，由调用方回退到原「先方向后归属」路径。
+ */
+/** 并发 B 合并开关：app_config.vision_merge_config.merged！==false 或 MERGED_VISION_MODE！=='0'（默认开） */
+async function readMergedVisionFlag() {
+  try {
+    const { db } = await getDb()
+    const appConfig = await tableOf('app_config')
+    const rows = await queryRowsOrEmpty(
+      db.from(appConfig).select('*').eq('id', 'vision_merge_config').limit(1),
+      'vision merge config'
+    )
+    const row = rows.length ? rows[0] : null
+    const cfg = row && row.data && typeof row.data === 'object' ? row.data : null
+    if (cfg && cfg.merged === false) return false
+  } catch (error) {
+    logInternalError('vision merge config read', error)
+  }
+  return String(process.env.MERGED_VISION_MODE || '1') !== '0'
+}
+
+async function requestCombinedVision(runtime, dataUrl, questions) {
+  const promptText = paperAutoAssignLib.buildCombinedVisionPrompt(questions)
+  let result
+  try {
+    result = await sharedModelVision.callVisionJson({
+      endpoint: runtime.endpoint,
+      apiKey: runtime.apiKey,
+      model: runtime.model,
+      promptText: promptText,
+      dataUrl: dataUrl,
+      maxTokens: 900,
+      timeoutMs: paperAutoAssignLib.AUTO_ASSIGN_VISION_TIMEOUT_MS,
+      codes: {
+        timeout: 'AUTO_ANALYZE_TIMEOUT',
+        requestFailed: 'AUTO_ANALYZE_REQUEST_FAILED',
+        httpError: 'AUTO_ANALYZE_HTTP_ERROR',
+        badResponse: 'AUTO_ANALYZE_BAD_RESPONSE'
+      }
+    })
+  } catch (error) {
+    const messages = {
+      AUTO_ANALYZE_TIMEOUT: '自动识别模型请求超时',
+      AUTO_ANALYZE_REQUEST_FAILED: '自动识别模型请求失败',
+      AUTO_ANALYZE_HTTP_ERROR: error && error.message,
+      AUTO_ANALYZE_BAD_RESPONSE: '自动识别模型返回体不是合法 JSON'
+    }
+    throw Object.assign(new Error(messages[error && error.code] || '自动识别模型请求失败'), {
+      code: (error && error.code) || 'AUTO_ANALYZE_REQUEST_FAILED',
+      detail: error && error.detail ? error.detail : undefined
+    })
+  }
+  const decision = paperAutoAssignLib.parseAutoAssignModelText(result.content)
+  if (!decision) {
+    throw Object.assign(new Error('自动识别模型未返回可解析的结果'), { code: 'AUTO_ANALYZE_BAD_RESPONSE' })
+  }
+  return decision
+}
+
+/**
  * 视觉模型一次调用完成：判断方向 + 在正立图上识别本页包含哪些题目及作物区域。
  * 返回 {rotate, confidence, items:[{label,crop}]}；失败抛带 code 的错误。
  */
@@ -171,6 +234,8 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
   }
 
   const tencentAnchor = pending.length ? await readTencentAnchorRuntime() : null
+  // 并发 B：方向+归属合并一次调用（默认开；设 MERGED_VISION_MODE=0 回退到「先方向后归属」两次调用）
+  const mergedVision = await readMergedVisionFlag()
 
   const visionResults = {}
   if (pending.length && runtime) {
@@ -184,12 +249,90 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
         if (!String(pristineImage || '').trim()) {
           throw Object.assign(new Error('该页作答图片内容为空'), { code: 'PAGE_IMAGE_EMPTY' })
         }
-        // 第一步：只用「方向判定」专用提示词判断文字朝向（单任务，避免与题目归属混在一次调用里被忽略）
-        const orientationDone = base.orientation_checked === true && base.orientation_source === 'vision'
+        const orientationDone =
+          base.orientation_checked === true && base.orientation_source === 'vision' && base.orientation_source !== 'dimension_heuristic'
+        let anchorAuditCache = null
+        let mergedCoord = false
+        // 并发 B（anchor-first）：commit 模式下先跑腾讯云 OCR 题号锚点，PASS 且映射到题目时直接用锚点切分，
+        // 跳过本页全部视觉调用（方向/归属/复核都不调）——这是「锚点 commit」相对「视觉给出后替换」的真正省法。
+        // 前提：图片已转正（orientationDone 且无 dimension_heuristic）——锚点几何按正立页计算。
+        // 失败/不 PASS/未映射到题目 → 回落到视觉链路，不引入新的失败面。
+        if (orientationDone && tencentAnchor && tencentAnchor.mode === 'commit' && stableSample(pageId, tencentAnchor.sampleRate)) {
+          try {
+            const anchorAudit = await runTencentAnchorProbe(
+              tencentAnchor,
+              pristineImage,
+              {
+                pageId: pageId,
+                pageWidth: Number(base.width) || 0,
+                pageHeight: Number(base.height) || 0,
+                visionItems: []
+              },
+              publishedQuestions
+            )
+            if (
+              anchorAudit &&
+              anchorAudit.verdict === 'PASS' &&
+              Array.isArray(anchorAudit.commit_items) &&
+              anchorAudit.commit_items.length
+            ) {
+              anchorAudit.commit_applied = true
+              visionResults[pageId] = {
+                result: {
+                  rotate: 0,
+                  orientationReason: String(base.orientation_note || ''),
+                  orientationConfidence: Number(base.orientation_confidence) || 0,
+                  processed: null,
+                  assign: {
+                    confidence: 0.8,
+                    items: anchorAudit.commit_items.map(function (item) {
+                      return { label: item.label, crop: item.crop }
+                    })
+                  },
+                  verifyApplied: false,
+                  anchor: anchorAudit
+                },
+                error: ''
+              }
+              return
+            }
+            anchorAuditCache = anchorAudit
+            mergedCoord = true
+          } catch (anchorError) {
+            anchorAuditCache = null
+            mergedCoord = false
+          }
+        }
         let rotate = 0
         let orientationReason = String(base.orientation_note || '')
         let orientationConfidence = Number(base.orientation_confidence) || 0
-        if (!orientationDone) {
+        let mergedAssign = null
+        // 并发 B 合并路径：方向+归属一次调用（提示词见 buildCombinedVisionPrompt，输出同形 JSON）。
+        // 若合并请求失败（超时/不可解析），回退到「先方向、后归属」原路径，不因合并引入新的失败面。
+        if (!orientationDone && mergedVision) {
+          try {
+            const combined = await requestCombinedVision(runtime, pristineImage, publishedQuestions)
+            const decidedMerged = paperOrientationLib.pickRotationDecision({ vision: combined })
+            if (decidedMerged) {
+              rotate = decidedMerged.rotate
+              orientationReason = String(decidedMerged.reason || '')
+              orientationConfidence = decidedMerged.confidence
+              // 合并调用拿到的 items 是「未转正图」坐标：保留原 crop，稍后用 rebaseCropAfterTrimAndRotation
+              // 按「最终 rotate（含方向复核追加旋转）+ 实际 trim」重算到最终图坐标（rotate=0 时原样返回）
+              const rawItems = Array.isArray(combined.items) ? combined.items : []
+              mergedAssign = {
+                confidence: Number(combined.confidence) || 0.8,
+                merged_coords: true,
+                items: rawItems.map(function (item) {
+                  return { label: String((item && item.label) || ''), crop: item && item.crop ? item.crop : null }
+                })
+              }
+            }
+          } catch (mergedError) {
+            mergedAssign = null
+          }
+        }
+        if (!orientationDone && !mergedAssign) {
           const orientation = await requestOrientationFromVision(runtime, pristineImage)
           const decided = paperOrientationLib.pickRotationDecision({ vision: orientation })
           if (!decided) {
@@ -233,8 +376,24 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
           }
         }
         const assignImage = processed ? processed.dataUrl : String(base.image_data || '')
+        // 并发 B：合并路径的 items 坐标基于「未转正图」，此处按「最终 rotate（含复核追加）+ 实际 trim」重算到最终图坐标
+        if (mergedAssign && mergedAssign.merged_coords) {
+          const rotatedWidth = processed ? Number(processed.rotatedWidth) || processed.width : Number(base.width) || 0
+          const rotatedHeight = processed ? Number(processed.rotatedHeight) || processed.height : Number(base.height) || 0
+          const trim = processed && processed.trim ? processed.trim : { left: 0, top: 0, right: 0, bottom: 0 }
+          mergedAssign.items = (Array.isArray(mergedAssign.items) ? mergedAssign.items : []).map(function (item) {
+            return {
+              label: item.label,
+              crop: item.crop
+                ? paperOrientationLib.rebaseCropAfterTrimAndRotation(item.crop, rotate, rotatedWidth, rotatedHeight, trim)
+                : null
+            }
+          })
+          mergedAssign.merged_coords = false
+        }
         // 第三步：在已正立的图上识别每页题目归属与裁切区域（crop 直接以该最终图为坐标，无需再做换算）
-        let assign = await requestAutoAnalyzeFromVision(runtime, assignImage, publishedQuestions)
+        // 并发 B：合并路径已拿到归属，不再单独调用（省 1 次视觉调用）；未走合并时仍按原逻辑调用
+        let assign = mergedAssign || (await requestAutoAnalyzeFromVision(runtime, assignImage, publishedQuestions))
         // 第四步（输出前校验）：一页多题、或单块区域过大（疑似把多道题框在一起/切多切少）时，
         // 把初版 crop 交视觉模型二次核对并修正；失败/超时沿用初版，不阻断后台处理。
         let verifyApplied = false
@@ -260,8 +419,26 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
         }
         // 第五步（可选，默认关闭）：腾讯云 OCR 题号锚点探针。
         // shadow：只写审计（ocr_anchor）与偏差，不改切分；commit：PASS 时由锚点切分替换视觉 crop。
-        let anchorAudit = null
-        if (tencentAnchor && tencentAnchor.mode !== 'off' && stableSample(pageId, tencentAnchor.sampleRate)) {
+        // 并发 B：anchor-first 未 PASS 的页带回了探针结果（基于原图坐标），这里补做坐标换算并按真实视觉 items 重算 diff
+        let anchorAudit = anchorAuditCache || null
+        if (anchorAudit && mergedCoord && Array.isArray(anchorAudit.commit_items) && anchorAudit.commit_items.length) {
+          const rotatedWidth = processed ? Number(processed.rotatedWidth) || processed.width : Number(base.width) || 0
+          const rotatedHeight = processed ? Number(processed.rotatedHeight) || processed.height : Number(base.height) || 0
+          const trim = processed && processed.trim ? processed.trim : { left: 0, top: 0, right: 0, bottom: 0 }
+          anchorAudit.commit_items = anchorAudit.commit_items.map(function (item) {
+            return {
+              label: item.label,
+              question_no: item.question_no,
+              crop: item.crop ? paperOrientationLib.rebaseCropAfterTrimAndRotation(item.crop, rotate, rotatedWidth, rotatedHeight, trim) : null
+            }
+          })
+          anchorAudit.items = anchorAudit.commit_items
+          mergedCoord = false
+        }
+        if (anchorAudit && Array.isArray(anchorAudit.commit_items) && anchorAudit.commit_items.length && assign && Array.isArray(assign.items) && assign.items.length) {
+          anchorAudit.diff = paperAnchorLib.diffVsVision(anchorAudit.commit_items, assign.items, { tolRatio: tencentAnchor.diffTolRatio })
+        }
+        if (!anchorAudit && tencentAnchor && tencentAnchor.mode !== 'off' && stableSample(pageId, tencentAnchor.sampleRate)) {
           try {
             anchorAudit = await runTencentAnchorProbe(
               tencentAnchor,

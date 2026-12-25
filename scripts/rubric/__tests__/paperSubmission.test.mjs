@@ -594,7 +594,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.ok(!/tickPaperSubmission|retryPaperBackground/.test(STUDENT_DETAIL + STUDENT_SUBMIT), '学员界面不再轮询/重试后台处理')
   // 服务端后台队列：独立于学员端，按列表并发处理
   const bgSrc = fnSource('runPaperBackgroundProcessing', ['functions/student-api/actions', 'functions/student-api'])
-  assert.match(bgSrc, /const batch = pendingPages\.slice\(0, PAPER_BG_PAGE_CONCURRENCY\)/, '单份整卷每批最多并发 2 页')
+  assert.match(bgSrc, /const batch = pendingPages\.slice\(0, PAPER_BG_PAGE_CONCURRENCY\)/, '单份整卷每批最多并发 3 页')
   assert.match(bgSrc, /autoAnalyzePaperPages\(db, pagesTable, events, ctx, info, \[page\], \{\s*allowVision: true\s*\}\)/, '服务端逐页调用视觉模型识别方向与题目')
   assert.match(bgSrc, /planAutoAssignments\(\{/, '全部页面就绪后统一做题目归属')
   assert.match(bgSrc, /applyPaperSplit\(/, '归属校验通过后按题切分')
@@ -602,7 +602,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(bgSrc, /auto\.lease = \{ token: token, at: new Date\(\)\.toISOString\(\) \}/, '处理期间持有租约，避免并发重复处理')
   assert.match(SERVER, /const PAPER_QUEUE_JOB_CONCURRENCY = 4/, '后台队列任务并发上限（并发 A：4 份整卷同时处理）')
   assert.match(bgSrc, /auto\.lease\.at = new Date\(\)\.toISOString\(\)/, '并发 A：每批开始前刷新租约 lease.at（防止长批 45s TTL 过期被抢）')
-  assert.match(SERVER, /const PAPER_BG_PAGE_CONCURRENCY = 2/, '单份整卷页面并发上限（2 页）')
+  assert.match(SERVER, /const PAPER_BG_PAGE_CONCURRENCY = 3/, '单份整卷页面并发上限（并发 B：3 页）')
   assert.match(SERVER, /async function listPaperQueueCandidates\(limit\)/, '扫描后台队列待处理整卷列表')
   assert.match(SERVER, /async function runPaperQueueWorker\(options\)/, '后台队列 worker 按列表处理')
   assert.match(SERVER, /const ids = candidates[\s\S]{0,220}\.slice\(0, PAPER_QUEUE_JOB_CONCURRENCY\)/, '每轮最多领取并发上限数量的整卷任务')

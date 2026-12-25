@@ -374,3 +374,60 @@ test('共享副本：anchorLayout / tc3 已同步到两个云函数，内容与 
     }
   }
 })
+
+/* ========================================================================== */
+/* 并发 B：anchor-first（commit 模式锚点 PASS 时跳过视觉）+ 方向/归属合并调用        */
+/* ========================================================================== */
+
+test('并发 B：合并提示词（方向+归属一次调用）与解析同形', () => {
+  const autoAssign = require(path.join(ROOT, 'shared', 'backend', 'imaging', 'paperAutoAssign.js'))
+  assert.equal(typeof autoAssign.buildCombinedVisionPrompt, 'function', 'shared 导出合并提示词')
+  const prompt = autoAssign.buildCombinedVisionPrompt([
+    { question_no: '第一题', title: '概括' },
+    { question_no: '第二题', title: '分析' }
+  ])
+  // 方向要求进入提示词；归属清单仍在；不再写死「rotate 固定输出 0」
+  assert.match(prompt, /可能是倒置\/侧倒的/)
+  assert.ok(!/rotate 固定输出 0/.test(prompt), '合并提示词不再声称已转正 rotate 固定 0')
+  assert.match(prompt, /顺时针旋转多少度/)
+  assert.match(prompt, /"no":"第一题"/)
+  assert.match(prompt, /"no":"第二题"/)
+  // 解析器能同时拿到 rotate 与 items（同一套 parseAutoAssignModelText）
+  const parsed = autoAssign.parseAutoAssignModelText(
+    '{"rotate":90,"confidence":0.9,"questions":[{"no":"第一题","crops":[{"x":0,"y":0,"width":1,"height":0.4}]}]}'
+  )
+  assert.equal(parsed.rotate, 90)
+  assert.equal(parsed.items.length, 1)
+  assert.equal(parsed.items[0].label, '第一题')
+})
+
+test('并发 B：autoAnalyze 合并路径可开关、失败回退、坐标按最终 rotate/trim 重算', () => {
+  const src = read('functions/student-api/actions/paper/autoAnalyze.js')
+  assert.match(src, /async function requestCombinedVision\(runtime, dataUrl, questions\)/, '合并调用函数')
+  assert.match(src, /async function readMergedVisionFlag\(\)/, '合并开关（app_config.vision_merge_config 优先 + MERGED_VISION_MODE 环境变量）')
+  assert.match(src, /if \(!orientationDone && mergedVision\)/, '只在未判方向时走合并')
+  assert.match(src, /catch \(mergedError\) \{\s*\n\s*mergedAssign = null/, '合并失败回退到原「先方向后归属」路径')
+  assert.match(src, /let assign = mergedAssign \|\| \(await requestAutoAnalyzeFromVision\(runtime, assignImage, publishedQuestions\)\)/, '合并成功不再单独调用归属视觉')
+  assert.match(src, /rebaseCropAfterTrimAndRotation\(item\.crop, rotate, rotatedWidth, rotatedHeight, trim\)/, '合并 crop 按最终 rotate（含复核追加）+ 实际 trim 重算')
+  assert.match(src, /const orientationDone =\s*\n?\s*base\.orientation_checked === true && base\.orientation_source === 'vision' && base\.orientation_source !== 'dimension_heuristic'/, 'dimension_heuristic 不算已确认方向')
+})
+
+test('并发 B：commit 模式 anchor-first —— 锚点 PASS 时跳过本页全部视觉调用，未 PASS 回落视觉并保留审计', () => {
+  const src = read('functions/student-api/actions/paper/autoAnalyze.js')
+  const at = src.indexOf('并发 B（anchor-first）')
+  assert.ok(at > 0, '存在 anchor-first 分支')
+  const head = src.slice(at, at + 4000)
+  assert.match(head, /if \(orientationDone && tencentAnchor && tencentAnchor\.mode === 'commit' && stableSample\(pageId, tencentAnchor\.sampleRate\)\)/, '只在已转正页 + commit + 抽样命中时先跑锚点')
+  assert.match(head, /const anchorAudit = await runTencentAnchorProbe\(\s*\n\s*tencentAnchor,\s*\n\s*pristineImage,/, '用原图（未转正）在已确认方向后跑探针')
+  assert.match(head, /anchorAudit\.commit_applied = true/, 'anchor-first 成功标记 commit_applied')
+  assert.match(head, /return\s*\n\s*\}\s*\n\s*anchorAuditCache = anchorAudit/, 'PASS 且映射到题目时直接返回，不再调用视觉')
+  assert.match(head, /catch \(anchorError\) \{\s*\n\s*anchorAuditCache = null/, '锚点失败回落视觉（不抛错）')
+  // 未 PASS 的页带回探针结果：按最终图坐标重算，并按真实视觉 items 重算 diff
+  assert.match(src, /let anchorAudit = anchorAuditCache \|\| null/)
+  assert.match(src, /anchorAudit\.diff = paperAnchorLib\.diffVsVision\(anchorAudit\.commit_items, assign\.items, \{ tolRatio: tencentAnchor\.diffTolRatio \}\)/)
+})
+
+test('并发 B：PAPER_BG_PAGE_CONCURRENCY 2→3（页并发影响 256MB 内存，需压测后观察）', () => {
+  const bg = read('functions/student-api/actions/paper/background.js')
+  assert.match(bg, /const PAPER_BG_PAGE_CONCURRENCY = 3/, '页并发 3')
+})

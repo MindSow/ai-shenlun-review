@@ -286,11 +286,28 @@ function parseAutoAssignModelText(text) {
 }
 
 /**
+ * 方向 + 题目归属合并的一次调用提示词（并发 B：方向与归属合并为一次视觉调用，省一半调用）。
+ * 与 buildAutoAssignPrompt 输出同形（rotate 有真实值而不是固定 0），可直接交给 parseAutoAssignModelText。
+ */
+function buildCombinedVisionPrompt(questions) {
+  const base = buildAutoAssignPrompt(questions)
+    .replace('已经由系统转正（未裁切页面边缘，rotate 固定输出 0）', '可能是倒置/侧倒的（rotate 请如实输出旋转角度）')
+    .replace('{"rotate":0,"confidence":0.9,', '{"rotate":0|90|180|270,"confidence":0.9,')
+  return [
+    base,
+    '【方向判定（必填）】rotate 表示为了让文字正立，需要把当前图片顺时针旋转多少度：0=文字已经正立；90=文字侧倒，需顺时针转 90°；180=文字倒置，需转 180°；270=文字侧倒，需顺时针转 270°。',
+    '特别注意：手机照片默认朝上（0°）是最容易出错的情况。若手写汉字/印刷字的字头朝下，或答题框/表格的横线竖着、文字整体倒置，必须返回 180（或 90/270），不要因为照片构图"看起来正常"就返回 0。',
+    '若返回 rotate 不为 0，crops 坐标仍以【当前输入图片】的宽高为基准（系统会按 rotate 转正后换算）；不确定方向时 confidence 调低。'
+  ].join('\n')
+}
+
+/**
  * 构造视觉模型「题目归属」提示词。
  * 注意：方向判定已由专用提示词完成、服务端已转正并去边；这里模型看到的就是最终图，
  * 所以 crop 直接以「当前输入图片」为坐标，不再做旋转换算。
  * crop 只框作答正文与作答框边框，排除页边留白/桌面/页眉页脚。
  */
+
 function buildAutoAssignPrompt(questions) {
   const list = (Array.isArray(questions) ? questions : []).map(function (q, index) {
     return {
@@ -627,5 +644,6 @@ module.exports = {
   parseAutoAssignModelText,
   mergeConnectedCrops,
   buildAutoAssignPrompt,
+  buildCombinedVisionPrompt,
   planAutoAssignments
 }

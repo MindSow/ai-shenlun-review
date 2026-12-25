@@ -409,8 +409,8 @@ async function paperBgResplitGuard(db, submissions, parentId) {
 /* 整卷后台处理队列：与学员端完全解耦，提交成功即入队，服务端按队列处理    */
 /* ------------------------------------------------------------------ */
 
-/** 单页识别并发（同一份整卷内最多同时处理 2 页，每页 1 次方向 + 1 次归属视觉调用） */
-const PAPER_BG_PAGE_CONCURRENCY = 2
+/** 单页识别并发（并发 B：同一份整卷内最多同时处理 3 页；合并调用后每页约 1 次视觉，合并失败才回退 2 次） */
+const PAPER_BG_PAGE_CONCURRENCY = 3
 
 /** 队列任务并发（后台队列同时最多处理 4 份整卷提交；并发 A 从 2 提到 4，页并发仍 2） */
 const PAPER_QUEUE_JOB_CONCURRENCY = 4
