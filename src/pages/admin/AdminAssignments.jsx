@@ -10,7 +10,7 @@
  * 采分点又必须等教研拿到后逐题导入；先成套建题，再附采分点，才符合真实教研流程。
  * 未绑定采分点的题不能发布（后端 assignment.create 强制校验）。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Input, Space, Table, Tabs, Tag, Typography } from 'antd'
 import { CheckCircleFilled, FormOutlined, UploadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
@@ -81,6 +81,9 @@ export default function AdminPapers({ me, onNavigate, route }) {
   const signedIn = Boolean(me && me.signedIn)
 
   const [state, setState] = useState({ loading: false, error: null, items: [] })
+  // 请求序号：连点刷新时只采用最后一次响应（避免旧响应后到覆盖新列表）
+  const loadSeqRef = useRef(0)
+  const recycleSeqRef = useRef(0)
   const [form, setForm] = useState(EMPTY_PAPER)
   const [create, setCreate] = useState({ busy: false, error: null, result: null })
   // 删除试卷（移入回收站）：先点「删除」→ 行内出现「移入回收站 / 取消」→ 再点才真正调用（不用 window.confirm，
@@ -219,25 +222,31 @@ export default function AdminPapers({ me, onNavigate, route }) {
   const [addMode, setAddMode] = useState('compose')
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setState({ loading: true, error: null, items: [] })
     try {
       const data = await listPapers()
+      if (seq !== loadSeqRef.current) return
       setState({ loading: false, error: null, items: pickList(data, ['items', 'papers', 'list']) })
     } catch (error) {
+      if (seq !== loadSeqRef.current) return
       setState({ loading: false, error, items: [] })
     }
   }, [])
 
   const loadRecycle = useCallback(async () => {
+    const seq = ++recycleSeqRef.current
     setRecycle((prev) => ({ loading: true, error: null, items: prev.items }))
     try {
       const data = await listRecyclePapers()
+      if (seq !== recycleSeqRef.current) return
       setRecycle({
         loading: false,
         error: null,
         items: pickList(data, ['items', 'papers', 'list'])
       })
     } catch (error) {
+      if (seq !== recycleSeqRef.current) return
       setRecycle({ loading: false, error, items: [] })
     }
   }, [])
@@ -771,7 +780,9 @@ export default function AdminPapers({ me, onNavigate, route }) {
                 value={paperKeyword}
                 onChange={(event) => setPaperKeyword(event.target.value)}
               />
-              <Button onClick={load}>刷新</Button>
+              <Button onClick={load} loading={state.loading}>
+                刷新
+              </Button>
             </Space>
           }
         >

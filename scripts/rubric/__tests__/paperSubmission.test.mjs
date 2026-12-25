@@ -2144,3 +2144,35 @@ test('P3 列表搜索：试卷库 / 班级 / 采分点库 均有本地搜索框�
   assert.match(rubrics, /const \[rubricKeyword, setRubricKeyword\] = useState\(''\)/, '采分点搜索状态')
   assert.match(rubrics, /dataSource=\{visibleRubricRows\}/, '采分点表格用过滤后的行')
 })
+
+test('P3 防竞态：连点刷新只采用最后一次响应（请求序号 seqRef 守卫）', () => {
+  for (const [rel, name] of [
+    ['src/pages/admin/AdminAssignments.jsx', '试卷库'],
+    ['src/pages/admin/AdminStats.jsx', '数据统计'],
+    ['src/pages/teacher/TeacherQueue.jsx', '待审核队列']
+  ]) {
+    const src = read(rel)
+    assert.match(src, /const loadSeqRef = useRef\(0\)/, name + ' 有请求序号')
+    assert.match(src, /const seq = \+\+loadSeqRef\.current/, name + ' load 开始递增序号')
+    assert.match(src, /if \(seq !== loadSeqRef\.current\) return/, name + ' 旧响应直接丢弃')
+  }
+  // 刷新按钮都带 loading，避免连点
+  assert.match(read('src/pages/student/StudentAssignments.jsx'), /<Button onClick=\{load\} loading=\{state\.loading\}>/, '学员作业刷新按钮带 loading')
+  assert.match(read('src/pages/admin/AdminRubrics.jsx'), /<Button onClick=\{load\} loading=\{rubricsState\.loading\}>/, '采分点库刷新按钮带 loading')
+})
+
+test('P3 防竞态：连点刷新只采用最后一次响应（请求序号 seqRef 守卫）', () => {
+  for (const [rel, name] of [
+    ['src/pages/admin/AdminAssignments.jsx', '试卷库'],
+    ['src/pages/admin/AdminStats.jsx', '数据统计'],
+    ['src/pages/teacher/TeacherQueue.jsx', '待审核队列']
+  ]) {
+    const src = read(rel)
+    assert.match(src, /const loadSeqRef = useRef\(0\)/, name + ' 有请求序号')
+    assert.match(src, /const seq = \+\+loadSeqRef\.current/, name + ' load 开始递增序号')
+    assert.match(src, /if \(seq !== loadSeqRef\.current\) return/, name + ' 旧响应直接丢弃')
+  }
+  // 刷新按钮都带 loading，避免连点
+  assert.match(read('src/pages/student/StudentAssignments.jsx'), /<Button onClick=\{load\} loading=\{state\.loading\}>/, '学员作业刷新按钮带 loading')
+  assert.match(read('src/pages/admin/AdminRubrics.jsx'), /<Button onClick=\{load\} loading=\{rubricsState\.loading\}>/, '采分点库刷新按钮带 loading')
+})

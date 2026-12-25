@@ -691,7 +691,9 @@ export default function AdminRubrics({ route, me, onNavigate }) {
                 value={rubricKeyword}
                 onChange={(event) => setRubricKeyword(event.target.value)}
               />
-              <Button onClick={load}>刷新</Button>
+              <Button onClick={load} loading={rubricsState.loading}>
+                刷新
+              </Button>
             </Space>
           }
         >

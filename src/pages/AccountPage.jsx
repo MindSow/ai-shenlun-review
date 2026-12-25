@@ -93,7 +93,9 @@ export default function AccountPage({ route, me, onNavigate, onIdentityChanged }
   return (
     <>
       <Space style={{ marginBottom: 12, display: 'flex', justifyContent: 'flex-end' }}>
-        <Button onClick={load}>刷新身份</Button>
+        <Button onClick={load} loading={state.loading}>
+          刷新身份
+        </Button>
         <Button onClick={() => onNavigate('#/')}>返回首页</Button>
       </Space>
 

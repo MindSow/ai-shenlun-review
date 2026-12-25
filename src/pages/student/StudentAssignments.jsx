@@ -71,7 +71,9 @@ export default function StudentAssignments({ route, me, onNavigate }) {
           </Typography.Text>
         </div>
         <Space className="page-head__extra">
-          <Button onClick={load}>刷新作业</Button>
+          <Button onClick={load} loading={state.loading}>
+            刷新作业
+          </Button>
           <Button type="primary" onClick={() => onNavigate('#/student/reports')}>
             我的报告
           </Button>

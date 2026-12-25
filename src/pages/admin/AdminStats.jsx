@@ -4,7 +4,7 @@
  * 数据只经 stats({ role: 'admin' }) 取得；本页只用纯 CSS 画条形，
  * 不引入任何图表库，也不在前端重算后端已给的计数。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button, Card, Progress, Space, Tag } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
@@ -64,13 +64,18 @@ function maxOf(rows) {
 export default function AdminStats({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
   const [state, setState] = useState({ loading: false, error: null, data: null, loadedAt: '' })
+  // 请求序号：连点「刷新」时只采用最后一次响应（避免旧响应后到覆盖新数据）
+  const loadSeqRef = useRef(0)
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setState((prev) => ({ loading: true, error: null, data: prev.data, loadedAt: prev.loadedAt }))
     try {
       const data = await stats({ role: ROLES.ADMIN })
+      if (seq !== loadSeqRef.current) return
       setState({ loading: false, error: null, data, loadedAt: new Date().toISOString() })
     } catch (error) {
+      if (seq !== loadSeqRef.current) return
       setState((prev) => ({ loading: false, error, data: prev.data, loadedAt: prev.loadedAt }))
     }
   }, [])

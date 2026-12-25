@@ -7,7 +7,7 @@
  * 普通逐题提交仍是一行一份，点「开始审核」进入单题审核工作台。
  * 表头常驻 KPI「3 分钟/份」，提醒审核节奏。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Card, Input, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { AuditOutlined, ReloadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
@@ -82,6 +82,8 @@ function estimateOf(item) {
 export default function TeacherQueue({ route, me, onNavigate }) {
   const signedIn = Boolean(me && me.signedIn)
   const [state, setState] = useState({ loading: false, error: null, items: [] })
+  // 请求序号：连点「刷新队列」时只采用最后一次响应
+  const loadSeqRef = useRef(0)
   const [failures, setFailures] = useState({ loading: false, items: [], error: null, busyId: '' })
   // 队列筛选（前端本地过滤，不改变后端返回与可审核判定）：全部 / 整卷 / 降级 + 关键字（学员/学号/标题/ID）
   const [queueFilter, setQueueFilter] = useState('all')
@@ -97,16 +99,19 @@ export default function TeacherQueue({ route, me, onNavigate }) {
   }, [])
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current
     setState({ loading: true, error: null, items: [] })
     loadFailures()
     try {
       const data = await listSubmissions({ scope: 'review_queue' })
+      if (seq !== loadSeqRef.current) return
       setState({
         loading: false,
         error: null,
         items: pickList(data, ['submissions', 'items', 'list', 'records'])
       })
     } catch (error) {
+      if (seq !== loadSeqRef.current) return
       setState({ loading: false, error, items: [] })
     }
   }, [loadFailures])
