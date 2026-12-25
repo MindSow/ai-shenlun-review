@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -28,7 +28,7 @@ const APP = read('src/App.jsx')
 const SHELL = read('src/components/AppShell.jsx')
 const QUESTIONS = read('src/pages/admin/AdminAssignments.jsx')
 const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
-const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
+const RUBRICS = pageText('src/pages/admin/AdminRubrics.jsx')
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
 
 /* ========================================================================== */

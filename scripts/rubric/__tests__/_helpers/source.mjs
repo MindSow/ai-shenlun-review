@@ -111,3 +111,26 @@ export function purgeRequireCache(rootRel) {
     if (key.startsWith(abs)) delete cache[key]
   }
 }
+
+/**
+ * 页面/文件名 → 「该文件 + 同目录同名子目录（若有）」的拼接文本。
+ *
+ * 拆分后（如 src/pages/admin/AdminCleanPanel.jsx 拆到 src/pages/admin/cleanPanel/）：
+ * 旧测试只读主文件会读不到搬走的函数/文案。用 pageText 代替 read(...) 即自动覆盖子目录，
+ * 不要求调用方知道子目录叫什么（约定：子目录名 = 去掉 .jsx/.js 的文件名）。
+ */
+export function pageText(rel) {
+  const full = path.join(ROOT, rel)
+  const base = rel.replace(/\.(jsx|js|mjs)$/, '')
+  const parts = []
+  if (fs.existsSync(full)) parts.push(fs.readFileSync(full, 'utf8'))
+  // 同名子目录（如 admin/AdminCleanPanel → admin/cleanPanel）—— 仅当存在时拼接
+  const subDir = base
+  if (fs.existsSync(path.join(ROOT, subDir))) parts.push(tree(subDir))
+  // 也支持「小写去 Admin 前缀」约定：AdminCleanPanel → cleanPanel
+  const shortName = path.basename(base).replace(/^Admin/, '')
+  const shortDir = path.join(path.dirname(base), shortName)
+  if (shortName && fs.existsSync(path.join(ROOT, shortDir))) parts.push(tree(shortDir))
+  if (!parts.length) throw new Error('[source] pageText 未找到：' + rel)
+  return parts.join('\n')
+}

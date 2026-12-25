@@ -11,7 +11,7 @@ import { parseRubricBlock, cleanPaperSource } from '../../../src/features/paper/
 import { parsePaperDocument, validateStructuredPaper, inferQuestionTypeFromText } from '../../../src/features/paper/paperDocImport.js'
 import { suggestMaterialScope } from '../../../src/features/rubric/taxonomy.js'
 import * as paperPack from '../../../src/features/paper/paperPack.js'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -197,24 +197,24 @@ test('后端安全修复静态核对：审核鉴权、初始化管理员、密�
 })
 
 test('前端健壮性修复静态核对：导入互斥、AI 不覆盖、模板不跨题型兜底', () => {
-  const cleanPanel = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const cleanPanel = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(cleanPanel, /importingRef/, '清洗导入应互斥防重入')
   assert.doesNotMatch(cleanPanel, /rules: \[\] \}/)
   assert.match(cleanPanel, /questionHasAiBusy/)
   assert.match(cleanPanel, /import \{[^}]*useState[^}]*\} from 'react'/)
   assert.doesNotMatch(cleanPanel, /useMemo/)
-  const rubrics = read('src/pages/admin/AdminRubrics.jsx')
+  const rubrics = pageText('src/pages/admin/AdminRubrics.jsx')
   assert.match(rubrics, /SUPPORTED_TEMPLATES\.find\(\(template\) => template\.question_type === questionType\) \|\| null/)
   assert.doesNotMatch(rubrics, /NOT_IMPLEMENTED/)
   assert.match(rubrics, /setBuilder\(\(prev\) =>\s*\n\s*Object\.assign\(\{\}, prev, \{ version: String\(Number\(instantiated\.rubric\.version\) \+ 1\) \}\)/)
-  assert.match(read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /await confirmAction\(/, '已有采分点时用 antd Modal 确认而不是 window.confirm')
+  assert.match(pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /await confirmAction\(/, '已有采分点时用 antd Modal 确认而不是 window.confirm')
 })
 
 test('清洗结果页临时「保存整页为图片」：整页 PNG、按钮自隐藏、按需加载 html2canvas', async () => {
   const pkg = JSON.parse(read('package.json'))
   assert.ok(pkg.dependencies && pkg.dependencies.html2canvas, '依赖应包含 html2canvas（临时测试的整页截图）')
 
-  const panel = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const panel = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(panel, /import \{ savePageAsImage \} from '\.\.\/\.\.\/lib\/saveAsImage\.js'/, '清洗面板复用整页存图模块')
   assert.match(panel, /hasShotContent = jobs\.some\(\(job\) => \(job\.packs && job\.packs\.length > 0\) \|\| Boolean\(job\.notice\)\)/, '有清洗输出后才显示截图按钮')
   assert.match(panel, /\{hasShotContent \? \([\s\S]{0,500}保存整页为图片（测试）/, '清洗出标准包/结果后才出现「保存整页为图片（测试）」按钮')
@@ -246,14 +246,14 @@ test('长文本提示统一分条换行：错误条、清洗提示、老师审�
   const banner = read('src/components/ErrorBanner.jsx')
   assert.match(banner, /whiteSpace: 'pre-line'/, '通用错误条应按换行展示多条信息')
 
-  const clean = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const clean = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(clean, /planNotes\.map\(\(n\) => '· ' \+ n\)\.join\('\\n'\)/, '未识别试卷套别时说明逐条换行')
   assert.match(clean, /setNotes\.map\(\(n\) => '· ' \+ n\)\.join\('\\n'\)/, '未归并出标准包时说明逐条换行')
 
   const review = read('src/pages/teacher/TeacherReview.jsx')
   assert.match(review, /setFormError\(errors\.map\(\(item\) => '· ' \+ item\)\.join\('\\n'\)\)/, '老师终审校验错误逐条换行，不再用分号拼成一段')
 
-  const rubrics = read('src/pages/admin/AdminRubrics.jsx')
+  const rubrics = pageText('src/pages/admin/AdminRubrics.jsx')
   assert.match(rubrics, /校验未通过（\$\{violations\.length\} 项，明细见下）/, '生成失败标题只给条数，明细交给列表')
   assert.match(rubrics, /genericRules[\s\S]{0,200}\.map\([\s\S]{0,200}\.join\('\\n'\)/, '模板通用规则在表格里逐条换行')
 
@@ -282,7 +282,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   const feedback = read('src/lib/uiFeedback.js')
   assert.match(feedback, /bridge\.modal\.confirm/, '确认框走 antd Modal')
   assert.match(feedback, /bridge\.message\.success/, '提示走 antd message')
-  const cleanRoot = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const cleanRoot = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.doesNotMatch(cleanRoot, /window\.confirm\(/, '不得再使用 window.confirm（iframe 下会被拦截）')
 
   // 外壳细节：折叠按钮在侧栏顶部（原品牌位），顶栏标题显示当前栏目名
@@ -343,7 +343,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
     assert.doesNotMatch(read(rel), /题库/, rel + ' 不应残留旧名「题库」')
   }
   assert.match(read('src/pages/admin/AdminComposePanel.jsx') + '\n' + read('src/features/admin/adminPaperView.js'), /保存并入试卷库（\$\{editor\.questions\.length\} 题）/, '保存按钮文案同步为并入试卷库')
-  assert.match(read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /并入试卷库/, '清洗面板按钮与说明同步为并入试卷库')
+  assert.match(pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /并入试卷库/, '清洗面板按钮与说明同步为并入试卷库')
   assert.match(read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper'), /先在「试卷库」新建或进入一套试题/, '后端提示同步为试卷库')
 
   // 题库页重排为「添加试卷 / 管理试卷 / 回收站」三个页签；左侧导航已有采分点库，不再放重复链接
@@ -407,7 +407,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   assert.match(read('src/antd.css'), /\.info-tip \{/, '公共说明图标样式')
 
   // 凡是「说明口径」形式的静态说明，统一收进标题后的 InfoTip，不再占内容区
-  const rubricsPage = read('src/pages/admin/AdminRubrics.jsx')
+  const rubricsPage = pageText('src/pages/admin/AdminRubrics.jsx')
   assert.match(rubricsPage, /import InfoTip from '\.\.\/\.\.\/components\/InfoTip\.jsx'/, '采分点库复用公共 InfoTip')
   assert.match(rubricsPage, /key: 'reusable',[\s\S]{0,120}可复用[\s\S]{0,80}<InfoTip title="评分标准两层模型"[\s\S]{0,300}可复用层（generic）/, '两层模型说明应放到「可复用」页签文字后的说明图标')
   assert.doesNotMatch(rubricsPage, /type="info"[\s\S]{0,260}可复用层（generic）/, '两层模型说明不应再以整块 Alert 展示')
@@ -450,7 +450,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   assert.match(composePage, /一、试卷信息（可修改）[\s\S]{0,300}试卷标题 \*/, '整理出的试卷信息在面板内可改（不依赖外层必填项）')
   assert.match(composePage, /二、题目与赋分要点（可修改、可增删）/, '题目与赋分要点为第二节')
   assert.doesNotMatch(composePage, /paperDraft|onEditorChange|showPaperFields/, '成卷面板不再耦合外层新建试卷表单')
-  const cleanPage = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const cleanPage = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(cleanPage, /选择要清洗的原件（可一次多选相关文档：题本、评分标准、答案、解析…）[\s\S]{0,80}<InfoTip title="文档清洗说明">/, '清洗说明收进选择原件标签后')
   assert.ok(!/title=\{\s*<span>\s*文档清洗 → 标准试卷包/.test(cleanPage), '清洗面板不再单独放卡片标题')
   const questionDetail = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
@@ -459,7 +459,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   assert.match(paperDetail, /本卷题目（\{questions\.length\}）[\s\S]{0,80}<InfoTip title="发题与计分依据">/, '发题计分说明收进标题后')
 
   // 采分点库「前后端契约」说明同样收进顶栏提示图标，不再占内容区
-  assert.doesNotMatch(read('src/pages/admin/AdminRubrics.jsx'), /admin-rubrics__contract|前后端契约/, '采分点库内容区不应再渲染「前后端契约」卡片')
+  assert.doesNotMatch(pageText('src/pages/admin/AdminRubrics.jsx'), /admin-rubrics__contract|前后端契约/, '采分点库内容区不应再渲染「前后端契约」卡片')
   assert.match(app, /const RUBRIC_CONTRACT_TIP = \[/, '契约说明应集中定义在路由表旁')
   assert.match(app, /title: '采分点库', tipTitle: '前后端契约', tip: RUBRIC_CONTRACT_TIP/, '采分点库路由应带契约提示')
   assert.match(app, /RUBRIC_CONTRACT_TIP = \[[\s\S]{0,600}rubric\.import 冻结入库并绑定题目/, '契约提示应保留接口说明要点')
@@ -544,6 +544,6 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
     assert.match(source, /showUploadList=\{false\}/, rel + ' 不显示内置上传列表')
     assert.match(source, /beforeUpload=\{\(file, fileList\) => \{/, rel + ' 用 beforeUpload 拦截（本地上传/解析，不走默认上传）')
   }
-  assert.match(read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /<Button type="primary" icon=\{<UploadOutlined \/>\}>选择要清洗的原件（可多选）<\/Button>/, '清洗面板按钮走 antd 蓝色主按钮 + UploadOutlined')
+  assert.match(pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /<Button type="primary" icon=\{<UploadOutlined \/>\}>选择要清洗的原件（可多选）<\/Button>/, '清洗面板按钮走 antd 蓝色主按钮 + UploadOutlined')
   assert.match(read('src/pages/student/StudentSubmit.jsx'), /<Button type="primary" icon=\{<UploadOutlined \/>\}>选择作答图片（可多选）<\/Button>/, '学员选图按钮走 antd 蓝色主按钮 + UploadOutlined')
 })

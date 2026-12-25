@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { pageText } from './_helpers/source.mjs'
 import {
   instantiateTemplate,
   sha256Hex
@@ -312,7 +313,7 @@ test('新增规则与标签工具：编号避让已有编号，新增规则默�
 })
 
 test('前端接线：AdminRubrics 提供修改入口与抽屉，RubricRevisionDrawer 走新版本 + 改绑，不覆盖旧版本', () => {
-  const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
+  const RUBRICS = pageText('src/pages/admin/AdminRubrics.jsx')
   const DRAWER = read('src/components/RubricRevisionDrawer.jsx')
 
   assert.match(RUBRICS, /import RubricRevisionDrawer from '\.\.\/\.\.\/components\/RubricRevisionDrawer\.jsx'/)

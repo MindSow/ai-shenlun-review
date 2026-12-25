@@ -31,6 +31,7 @@ import {
   validatePaperPack
 } from '../../../src/features/paper/paperPack.js'
 import { cleanPaperSource, parseRubricLines, summarizeCleanResult } from '../../../src/features/paper/paperPackClean.js'
+import { pageText } from './_helpers/source.mjs'
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 
@@ -418,7 +419,7 @@ test('paper.rubric 端点接线 + 前端调用 + 清洗面板契约', () => {
   assert.match(client, /export const inferRubricForQuestion/)
   assert.match(client, /callRaw\('paper\.rubric', \{ question: question \|\| \{\} \}, \{ timeoutMs: 70000 \}\)/)
 
-  const panel = readFileSync(path.join(ROOT, 'src/pages/admin/AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src/features/paper/paperCleanView.js'), 'utf8')
+  const panel = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + readFileSync(path.join(ROOT, 'src/features/paper/paperCleanView.js'), 'utf8')
   assert.match(panel, /cleanPaperSource\(text, \{ file: file\.name/)
   // 导出 JSON / Markdown 已移到「管理试卷 → 试卷详情」；清洗面板不再提供导出按钮
   assert.ok(!/packToJsonText|packToMarkdown/.test(panel), '清洗面板不再负责导出标准包')

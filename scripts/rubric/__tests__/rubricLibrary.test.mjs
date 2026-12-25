@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync, existsSync } from 'node:fs'
+import { pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -11,7 +12,7 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
+const RUBRICS = pageText('src/pages/admin/AdminRubrics.jsx')
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js')
 
 test('采分点库不再内置样例/内置真题题库：数据文件与页面入口一并移除', () => {
@@ -65,7 +66,7 @@ test('rubric.import 记录来源并写审计，rubric.list 返回来源/规则�
 })
 
 test('清洗标准包入库路径：确认规则后 importRubric 写库并在建题时直接绑定版本', () => {
-  const clean = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const clean = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(clean, /importRubric\(\{ rubric: built\.rubric, source: 'pack_clean' \}\)/, '清洗入库应带来源 pack_clean')
   assert.match(
     clean,

@@ -21,6 +21,9 @@ import TaxonomyReference from '../../components/TaxonomyReference.jsx'
 import RubricRevisionDrawer from '../../components/RubricRevisionDrawer.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
 import { declaredVariableNames, instantiateTemplate } from '../../features/rubric/rubricTemplate.js'
+import { buildRubricColumns } from './Rubrics/rubricColumns.jsx'
+import { buildTemplateColumns, buildTemplateRuleColumns, buildGenericRuleColumns } from './Rubrics/columns.jsx'
+import { buildQuestionOptions, buildTemplateOptions } from './Rubrics/options.js'
 import tagRules from '../../../scripts/rubric/tag-rules.json'
 import {
   SUPPORTED_TEMPLATES,
@@ -323,6 +326,10 @@ export default function AdminRubrics({ route, me, onNavigate }) {
     setBuilderResult(null)
   }
 
+  const templateColumns = buildTemplateColumns()
+  const templateRuleColumns = buildTemplateRuleColumns()
+  const genericRuleColumns = buildGenericRuleColumns(toggleOptional)
+
   function setVariable(name, value) {
     setBuilder((prev) =>
       Object.assign({}, prev, { variables: Object.assign({}, prev.variables, { [name]: value }) })
@@ -470,60 +477,7 @@ export default function AdminRubrics({ route, me, onNavigate }) {
   const totalSum = Math.round((contentSum + genericSum) * 1000) / 1000
   const declaredTotal = Number(builder.total_score)
 
-  const templateColumns = [
-    {
-      title: '题型',
-      key: 'title',
-      render: (_, template) => template.title
-    },
-    {
-      title: '模板',
-      key: 'template_id',
-      render: (_, template) => (
-        <span className="mono">
-          {template.template_id} v{template.template_version}
-        </span>
-      )
-    },
-    {
-      title: '可复用（generic 规则）',
-      key: 'generic',
-      render: (_, template) => {
-        const genericRules = template.generic_rules || []
-        if (!genericRules.length) return '—'
-        return (
-          <span style={{ whiteSpace: 'pre-line', lineHeight: 1.7 }}>
-            {genericRules
-              .map(
-                (rule) =>
-                  `· ${rule.required ? '必选' : '可选'} ${rule.code_hint} ${rule.max_score} 分（${rule.template_rule_id}）`
-              )
-              .join('\n')}
-          </span>
-        )
-      }
-    },
-    {
-      title: '不可复用（content 分组占位）',
-      key: 'content',
-      render: (_, template) => {
-        const contentText =
-          (template.groups || [])
-            .filter((group) => group.layer === 'content')
-            .map((group) => `${group.name}（${group.min_rules}–${group.max_rules} 条）`)
-            .join('、') || '—'
-        return contentText
-      }
-    },
-    {
-      title: '策略',
-      key: 'strategy',
-      render: (_, template) =>
-        template.supported
-          ? template.scoring_strategy
-          : `${template.scoring_strategy}（本版未实现，不可实例化）`
-    }
-  ]
+
 
   const templateRuleRows = (rubricTemplates.templates || []).flatMap((template) =>
     (template.generic_rules || []).map((rule) =>
@@ -531,191 +485,22 @@ export default function AdminRubrics({ route, me, onNavigate }) {
     )
   )
 
-  const templateRuleColumns = [
-    {
-      title: '模板',
-      key: 'template_id',
-      render: (_, rule) => <span className="mono">{rule.template_id}</span>
-    },
-    {
-      title: '规则 id',
-      key: 'template_rule_id',
-      render: (_, rule) => <span className="mono">{rule.template_rule_id}</span>
-    },
-    {
-      title: '编号',
-      key: 'code_hint',
-      render: (_, rule) => <span className="mono">{rule.code_hint}</span>
-    },
-    {
-      title: '分组',
-      key: 'group',
-      render: (_, rule) => rule.group
-    },
-    {
-      title: '必选',
-      key: 'required',
-      render: (_, rule) => (rule.required ? '必选' : '可选')
-    },
-    {
-      title: '分值',
-      key: 'max_score',
-      render: (_, rule) => <span className="mono">{rule.max_score}</span>
-    },
-    {
-      title: '判据',
-      key: 'criterion',
-      render: (_, rule) => (
-        <>
-          {rule.criterion}
-          <div className="muted">不采分示例：{rule.negative_example}</div>
-        </>
-      )
-    }
-  ]
+
 
   const rubricRows = rubrics.map((item, index) => {
     const id = readText(item, ['rubric_id', '_id', 'id', 'code']) || `rubric-${index}`
     return Object.assign({}, item || {}, { __rowKey: id })
   })
 
-  const rubricColumns = [
-    {
-      title: '采分点（rubric_id）',
-      key: 'rubric_id',
-      render: (_, item) => (
-        <>
-          <div className="admin-rubrics__mono">{item.__rowKey}</div>
-          <div className="muted">{readText(item, ['title', 'name']) || '—'}</div>
-        </>
-      )
-    },
-    {
-      title: '版本',
-      key: 'version',
-      render: (_, item) => readText(item, ['version']) || '—'
-    },
-    {
-      title: '题型',
-      key: 'question_type',
-      render: (_, item) => readText(item, ['question_type', 'type']) || '—'
-    },
-    {
-      title: '规则数',
-      key: 'rule_count',
-      render: (_, item) => {
-        const rules = item && (item.rules || item.rule_list)
-        return Array.isArray(rules) ? rules.length : readText(item, ['rule_count']) || '—'
-      }
-    },
-    {
-      title: '满分',
-      key: 'total_score',
-      render: (_, item) => (
-        <span className="admin-rubrics__mono">{readText(item, ['total_score']) || '—'}</span>
-      )
-    },
-    {
-      title: '来源',
-      key: 'source',
-      render: (_, item) => {
-        const id = item.__rowKey
-        const sourceRaw = String((item && item.source) || '').trim()
-        const fromRevision = sourceRaw === 'admin-edit'
-        const fromClean = sourceRaw === 'pack_clean' || id.startsWith('RQ-')
-        return (
-          <Tag color={fromRevision ? 'blue' : fromClean ? 'success' : undefined}>
-            {fromRevision ? '修订' : fromClean ? '清洗入库' : '手工生成'}
-          </Tag>
-        )
-      }
-    },
-    {
-      title: '被引用',
-      key: 'referenced',
-      // 被引用数是「能不能改它」的判断依据：
-      // 被 3 道题引用的采分点，重导或改判据会同时影响那 3 道题的评分依据。
-      render: (_, item) => {
-        const refCount = Number(item && item.referenced_question_count) || 0
-        return refCount > 0 ? (
-          <Tag color="warning">{refCount} 道题</Tag>
-        ) : (
-          <span className="muted">未被引用</span>
-        )
-      }
-    },
-    {
-      title: '更新时间',
-      key: 'updated_at',
-      render: (_, item) => formatTime(item && (item.updated_at || item.imported_at || item.created_at))
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      render: (_, item) => (
-        <Button size="small" type="link" onClick={() => openRubricRevision(item)}>
-          修改
-        </Button>
-      )
-    }
-  ]
+  const rubricColumns = buildRubricColumns(openRubricRevision)
 
-  const questionOptions = questionsState.items.map((q) => {
-    const qid = String(q._id || q.id || '')
-    const bound = Boolean(q.rubric_id)
-    const label = `${q.paper ? q.paper + ' · ' : ''}${q.question_no || '未编号'} · ${(q.title || q.stem || '').slice(0, 26)} · 满分 ${q.total_score}${bound ? ` · 已绑定 ${q.rubric_id} v${q.rubric_version}` : ' · 未绑定采分点'}`
-    return { value: qid, label }
-  })
 
-  const templateOptions = SUPPORTED_TEMPLATES.map((template) => ({
-    value: template.template_id,
-    label: `${template.title}（${template.template_id} v${template.template_version}）`
-  }))
 
-  const genericRuleColumns = [
-    {
-      title: '启用',
-      key: 'enabled',
-      render: (_, rule) => {
-        const locked = rule.required === true
-        const checked = locked || builder.includeOptional.includes(rule.template_rule_id)
-        return (
-          <Checkbox
-            checked={checked}
-            disabled={locked}
-            onChange={() => toggleOptional(rule.template_rule_id)}
-          >
-            {locked ? ' 必选' : ' 可选'}
-          </Checkbox>
-        )
-      }
-    },
-    {
-      title: '编号',
-      key: 'code_hint',
-      render: (_, rule) => <span className="mono">{rule.code_hint}</span>
-    },
-    {
-      title: '分组',
-      key: 'group',
-      render: (_, rule) => rule.group
-    },
-    {
-      title: '分值',
-      key: 'max_score',
-      render: (_, rule) => <span className="mono">{rule.max_score}</span>
-    },
-    {
-      title: '判据',
-      key: 'criterion',
-      render: (_, rule) => (
-        <>
-          {rule.criterion}
-          <div className="muted">不采分示例：{rule.negative_example}</div>
-        </>
-      )
-    }
-  ]
+  const questionOptions = buildQuestionOptions(questionsState.items)
+
+  const templateOptions = buildTemplateOptions(SUPPORTED_TEMPLATES)
+
+
 
   const builderRuleColumns = [
     {

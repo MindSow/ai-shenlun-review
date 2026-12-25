@@ -46,6 +46,8 @@ import {
 } from '../../features/paper/paperDocImport.js'
 import { ANSWER_ELEMENTS, MATERIAL_SCOPES, getSubtypeMeta } from '../../features/rubric/taxonomy.js'
 import { ensurePdfWorker } from '../../features/imaging/pdfBrowser.js'
+import { nextRubricVersion, requestQuestionDetailWithRetry } from './CleanPanel/standardizeHelpers.js'
+import { forcePendingPack } from './CleanPanel/cleanHelpers.js'
 import { cleanPaperSource } from '../../features/paper/paperPackClean.js'
 import {
   PACK_ORIGIN,
@@ -88,16 +90,6 @@ import {
   sanitizeRubricId
 } from '../../features/paper/paperCleanView.js'
 
-async function nextRubricVersion(rubricId) {
-  try {
-    const existing = await getRubric(rubricId)
-    return (Number(existing && existing.version) || 0) + 1
-  } catch (error) {
-    if (error && error.code === 'RUBRIC_NOT_FOUND') return 1
-    throw error
-  }
-}
-
 export default function AdminCleanPanel({ onSaved }) {
   const [jobs, setJobs] = useState([])
   const [standardizing, setStandardizing] = useState({ busy: false, stage: '', error: null })
@@ -116,31 +108,6 @@ export default function AdminCleanPanel({ onSaved }) {
     )
   }
 
-  /** 逐题整理里可自动重试的错误：模型返回结构无法解析 / 解析后缺题目结构（偶发未转义引号、截断等） */
-function isRetriableQuestionAiError(error) {
-  const code = error && error.code
-  return code === 'AI_BAD_RESPONSE' || code === 'AI_EMPTY_PACK'
-}
-
-/**
- * 综合清洗第 3 步单题调用：模型偶发返回无法解析的结构时，自动重试一次，避免整题参考答案与采分点空白。
- * 不重试超时、鉴权、参数等非输出格式类错误。返回 { res, attempts, error }。
- */
-async function requestQuestionDetailWithRetry(docs, set, roles, skeleton) {
-  let lastError = null
-  let attempts = 0
-  for (let attempt = 1; attempt <= 2; attempt += 1) {
-    attempts = attempt
-    try {
-      const res = await standardizePaperQuestion(docs, set, roles, skeleton)
-      return { res: res || null, attempts: attempt, error: null }
-    } catch (error) {
-      lastError = error
-      if (!isRetriableQuestionAiError(error) || attempt >= 2) break
-    }
-  }
-  return { res: null, attempts: attempts, error: lastError || new Error('答案/采分点整理失败') }
-}
 
 /** 滚动到某道待修改的题并短暂高亮边框 */
   function scrollToQuestion(jobKey, qIndex) {
@@ -245,21 +212,6 @@ async function requestQuestionDetailWithRetry(docs, set, roles, skeleton) {
   }
 
   /** 规范化综合清洗产出的标准包，并强制全部采分点为「待确认」（确认前不能入库） */
-  function forcePendingPack(pack, fallbackLabel) {
-    const normalized = normalizePaperPack(
-      Object.assign({}, pack, { schema: PACK_SCHEMA, set_label: pack.set_label || fallbackLabel || '' })
-    )
-    normalized.questions = normalized.questions.map((q) =>
-      Object.assign({}, q, {
-        rubric: Object.assign({}, q.rubric, {
-          rules: (q.rubric.rules || []).map((r) =>
-            Object.assign({}, r, { review_status: PACK_REVIEW_STATUS.PENDING })
-          )
-        })
-      })
-    )
-    return normalized
-  }
 
   /**
    * 多步综合清洗（每一步模型输出都很小，避免被 max_tokens 截断）：

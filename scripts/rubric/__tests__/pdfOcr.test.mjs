@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { pageText } from './_helpers/source.mjs'
 import {
   normalizeOcrText,
   parsePaperDocument
@@ -85,7 +86,7 @@ test('vite.config 不再输出 tessdata 浏览器 OCR 运行文件', () => {
 })
 
 test('文档录入页：PDF_NO_TEXT 自动转云端 OCR，清洗后仍要逐题核对才入库', () => {
-  const source = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
+  const source = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(source, /PDF_NO_TEXT/, '应识别无文字层 PDF 错误码')
   assert.match(source, /import\('\.\.\/\.\.\/features\/imaging\/pdfOcr\.js'\)/, '应按需动态加载 OCR 模块')
   assert.match(source, /recognizeScannedPdfToText/, '应调用扫描版 PDF OCR 入口')

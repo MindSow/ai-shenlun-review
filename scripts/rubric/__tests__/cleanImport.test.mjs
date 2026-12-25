@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -12,7 +12,7 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const PANEL = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+const PANEL = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/ops.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
 const PAPER = read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
 const EDITOR = read('src/components/DraftQuestionEditor.jsx')
@@ -130,7 +130,7 @@ test('后端草稿保存 + 最终入库接口：严格/审核强制、底线不�
 })
 
 test('只导入题目（采分点后补）：清洗面板与后端都允许不建采分点直接建正式题，草稿可转正', () => {
-  const clean = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
+  const clean = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(clean, /只导入题目（\{questionOnlyToImportCount\} 题，采分点后补）/, '清洗面板提供「只导入题目」按钮')
   assert.match(clean, /importPack\(job\.key, job\.active, \{ questionOnly: true \}\)/, '按钮以只建题模式调用导入')
   assert.match(clean, /rubricOnlyBlocking\(/, '只对仅剩采分点阻塞的题走只建题')

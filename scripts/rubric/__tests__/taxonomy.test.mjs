@@ -29,7 +29,7 @@ import {
 } from '../../../src/features/rubric/taxonomy.js'
 import { cleanPaperSource } from '../../../src/features/paper/paperPackClean.js'
 import { normalizePaperPack, questionPayloadFromPack } from '../../../src/features/paper/paperPack.js'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -210,7 +210,7 @@ test('按题干建议题型与子类：典型设问能命中正确类目，空�
 })
 
 test('管理端参考页接线：采分点管理新增「标准类目」tab，只读展示题型/分组/维度/档位', () => {
-  const rubricsPage = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminRubrics.jsx'), 'utf8')
+  const rubricsPage = pageText('src/pages/admin/AdminRubrics.jsx')
   assert.match(rubricsPage, /import TaxonomyReference from '\.\.\/\.\.\/components\/TaxonomyReference\.jsx'/)
   assert.match(rubricsPage, /title="标准类目（题目 × 评分标准）"/, '标准类目页签应带完整说明')
   assert.match(rubricsPage, /key: 'taxonomy',/)
@@ -234,7 +234,7 @@ test('管理端参考页接线：采分点管理新增「标准类目」tab，�
 test('标准类目只保留「采分点库 → 标准类目」一个入口：独立页面/菜单/路由已移除', () => {
   const app = readFileSync(path.join(ROOT, 'src', 'App.jsx'), 'utf8')
   const shell = readFileSync(path.join(ROOT, 'src', 'components', 'AppShell.jsx'), 'utf8')
-  const rubricsPage = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminRubrics.jsx'), 'utf8')
+  const rubricsPage = pageText('src/pages/admin/AdminRubrics.jsx')
 
   assert.ok(!/AdminTaxonomy/.test(app), 'App 不应再引入独立标准类目页')
   assert.ok(!/'#\/admin\/taxonomy'/.test(app), '不应再保留 #/admin/taxonomy 路由')
@@ -356,7 +356,7 @@ test('云函数附带同一份类目表，题目 create/update 持久化类目�
   assert.match(updateBody, /data\.material_scope = questionMaterialScope/)
   assert.match(updateBody, /data\.context = questionContext/)
 
-  const panel = readFileSync(path.join(ROOT, 'src', 'pages', 'admin', 'AdminCleanPanel.jsx'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
+  const panel = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + readFileSync(path.join(ROOT, 'src', 'features', 'paper', 'paperCleanView.js'), 'utf8')
   assert.match(panel, /标准类目：/)
   assert.match(panel, /getSubtypeMeta\(q\.subtype\)/)
   assert.match(panel, /子类 \$\{subMeta\.label\}/)

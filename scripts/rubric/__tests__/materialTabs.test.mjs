@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { splitMaterialSections, parseMaterialHeadingLine } from '../../../src/features/paper/paperMaterial.js'
+import { pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -89,7 +90,7 @@ test('样式与页面接线：标题栏水平并排；试卷详情/题目详情/
   assert.match(read('src/pages/admin/AdminPaperDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js'), /<MaterialTabs text=\{materialText\} \/>/, '试卷详情给定资料用标签展示')
   assert.match(read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js'), /<MaterialTabs text=\{sharedMaterial\} \/>/, '题目详情材料原文用标签展示')
   assert.match(read('src/pages/student/StudentPaperDetail.jsx'), /<MaterialTabs text=\{materialText\} \/>/, '学员试卷详情页材料用标签展示')
-  const clean = read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
+  const clean = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
   assert.match(clean, /<MaterialTabs text=\{pack\.paper\.material_text\} \/>/, '清洗面板提供材料标签预览')
   assert.match(clean, /已识别到 \{materialSections\.length\} 则材料/)
 })
