@@ -29,6 +29,7 @@ import {
 } from '../../../src/features/rubric/taxonomy.js'
 import { cleanPaperSource } from '../../../src/features/paper/paperPackClean.js'
 import { normalizePaperPack, questionPayloadFromPack } from '../../../src/features/paper/paperPack.js'
+import { tree } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -336,7 +337,7 @@ test('云函数附带同一份类目表，题目 create/update 持久化类目�
   const fnCopy = readFileSync(path.join(ROOT, 'functions', 'api', 'lib', 'shared', 'backend', 'paper', 'shenlunTaxonomy.json'), 'utf8')
   assert.equal(fnCopy, srcCopy, '云函数同步副本必须与 shared 唯一类目表一致，改类目时运行 sync-shared')
 
-  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'paper.js'), 'utf8')
+  const api = readFileSync(path.join(ROOT, 'functions', 'api', 'index.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'kernel.js'), 'utf8') + '\n' + readFileSync(path.join(ROOT, 'functions', 'api', 'handlers', 'paper.js'), 'utf8') + '\n' + tree('functions/api/handlers/paper')
   const createIdx = api.indexOf('async function handleQuestionCreate')
   const updateIdx = api.indexOf('async function handleQuestionUpdate')
   assert.ok(createIdx > 0 && updateIdx > createIdx)

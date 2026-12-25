@@ -511,7 +511,7 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
 
 test('老师端 Event：整卷批阅数据包、整卷报告聚合与终审后父提交汇总', () => {
   assert.match(API, /'paper\.submission\.get': handlePaperSubmissionGet/, '注册整卷批阅数据包接口')
-  const getFn = API.slice(API.indexOf('async function handlePaperSubmissionGet'), API.indexOf('async function handleReviewSave'))
+  const getFn = fnSource('handlePaperSubmissionGet', ['functions/api/handlers/paper'])
   assert.match(getFn, /requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/, '仅老师/管理员可读整卷批阅数据')
   assert.match(getFn, /teacherClassScopeError\(actor, role, classId\)/, '受教师班级范围约束')
   assert.match(getFn, /paperSubmissionLib\.sortQuestionRows\(/, '按题号排序各题')
@@ -662,7 +662,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(kickFn, /runPaperQueueWorker\(\{ budgetMs: waitMs \}\)/, '队列通道按预算运行后台队列 worker')
   assert.match(SERVER, /function kickPaperProcessing|triggerPaperQueueWorker\(\)\n\n  return ok\(\{/, '提交写库成功后触发后台队列 worker')
   // 老师/管理员侧：查看整卷提交触发单份处理；列表加载触发后台队列
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   assert.match(apiPaper, /async function kickStudentPaperProcessing\(parentId, waitMs\)/, 'api 侧提供单份内部推进调用')
   assert.match(apiPaper, /globalThis\.crypto\.subtle/, '用 WebCrypto 计算 HMAC（不直接 require）')
   assert.match(apiPaper, /callStudentPaperInternal\('paper\.processing\.kick', \{ paper_submission_id: id \}, id, waitMs\)/, '调用 student-api 单份内部推进通道')
@@ -1125,13 +1125,11 @@ test('提交后自动归属：题号/标题/序号匹配、一图多题/多图�
 })
 
 test('数据统计口径：排除软删除与整卷切片子提交，整卷按父提交计 1 份，全量分页统计', () => {
-  const statsSrc = API.slice(API.indexOf('async function listAllSubmissions'), API.indexOf('async function averageReviewSeconds'))
+  const statsSrc = fnSource('listAllSubmissions', ['functions/api/handlers/paper']) + fnSource('isEffectiveSubmissionRow', ['functions/api/handlers/paper']) + fnSource('countSubmissionsByState', ['functions/api/handlers/paper'])
   assert.match(statsSrc, /queryAll\('submissions'\)/, '统计全量分页读取，不只取前 200 条')
   assert.match(statsSrc, /if \(data\.is_deleted === true\) return false/, '统计排除软删除记录')
   assert.match(statsSrc, /if \(asString\(data\.paper_submission_id, ''\)\.trim\(\)\) return false/, '整卷逐题切片子提交不重复计入')
-  const adminStart = API.indexOf('async function statsForAdmin')
-  const adminNext = API.indexOf('\nasync function ', adminStart + 10)
-  const adminSrc = API.slice(adminStart, adminNext > 0 ? adminNext : undefined)
+  const adminSrc = fnSource('statsForAdmin', ['functions/api/handlers/paper']) + '\n' + fnSource('buildStateCounts', ['functions/api/handlers/paper']) + '\n' + fnSource('isEffectiveSubmissionRow', ['functions/api/handlers/paper'])
   assert.match(adminSrc, /buildStateCounts\(rows, null\)/, '管理员按状态计数走统一口径')
   assert.match(adminSrc, /isEffectiveSubmissionRow\(rows\[i\]\)/, '班级维度同样排除软删除/切片子提交')
   assert.match(adminSrc, /counting_note: '已排除软删除记录；整卷提交按父提交计 1 份（逐题切片不重复计数）'/, '返回统计口径说明')
@@ -1156,12 +1154,8 @@ test('OCR 忽略水印；AI 初批页与整卷批阅对带裁切区域的题目�
 })
 
 test('作答图片按页懒加载：接口不下发多页 base64，page.image 单独取一页并校验权限', () => {
-  const nextFn = (src, name) => {
-    const start = src.indexOf('async function ' + name)
-    if (start < 0) return ''
-    const end = src.indexOf('\nasync function ', start + 20)
-    return src.slice(start, end > 0 ? end : undefined)
-  }
+  // 拆分后函数顺序变了：按函数名取函数体（不依赖顺序）
+  const nextFn = (src, name) => fnSource(name, ['functions/student-api/actions', 'functions/student-api', 'functions/api/handlers/paper', 'functions/api/handlers'])
   // student-api：整卷视图/报告/整卷父提交的 submission.get 都去掉 image_data，只留 has_image
   assert.match(SERVER, /function pageForView\(page\)/, 'student-api 提供页面精简函数')
   assert.match(SERVER, /'page\.image': \{ handler: actionPageImageGet, anonymous: false \}/, 'student-api 注册单页图片接口')
@@ -1238,7 +1232,7 @@ test('作答图片按页懒加载：接口不下发多页 base64，page.image �
 
 test('整卷提交在列表/下拉中按 1 份计：软删除旧草稿不出现、父提交与逐题切片合并展示', () => {
   // 老师端提交列表过滤软删除记录（重新切分/重新提交时作废的旧草稿子提交）
-  const listFn = API.slice(API.indexOf('async function handleSubmissionList'), API.indexOf('async function handleSubmissionGet'))
+  const listFn = fnSource('handleSubmissionList', ['functions/api/handlers'])
   assert.match(listFn, /let filtered = rows\.filter\(function \(row\) \{[\s\S]{0,160}data\.is_deleted !== true/, '提交列表排除软删除记录')
   // AI 初批下拉：整卷父提交与逐题切片合并成 1 项；不再把切片当多份提交
   const gradePage = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
@@ -1328,7 +1322,7 @@ test('整卷提交前图片质量检查：清晰度/曝光/分辨率/空白判�
 })
 
 test('后台处理失败只通知管理员与老师：失败列表/重试接口、管理端提醒与老师端提醒（学员端不提示）', () => {
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   assert.match(apiPaper, /async function collectPaperProcessingFailures\(scope\)/, '收集整卷后台处理失败记录')
   assert.match(apiPaper, /paperSubmissionLib\.isPaperSubmissionData\(d\)/, '只收集整卷父提交')
   assert.match(apiPaper, /asString\(auto\.status, ''\) !== 'failed'/, '只筛出后台处理失败状态')
@@ -1336,7 +1330,7 @@ test('后台处理失败只通知管理员与老师：失败列表/重试接口�
   assert.match(apiPaper, /async function handlePaperProcessingIssues\(payload\)/, '提供失败列表接口实现')
   assert.match(apiPaper, /async function handlePaperProcessingRetry\(payload\)/, '提供管理员/老师重试接口实现')
   assert.ok(/handlePaperProcessingIssues[\s\S]{0,400}requireStaffRole|requireStaffRole[\s\S]{0,400}handlePaperProcessingIssues/.test(apiPaper) || /requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/.test(apiPaper), '失败列表仅管理员/老师可访问')
-  const retrySlice = apiPaper.slice(apiPaper.indexOf('async function handlePaperProcessingRetry'), apiPaper.indexOf('async function handlePaperSubmissionGet'))
+  const retrySlice = fnSource('handlePaperProcessingRetry', ['functions/api/handlers/paper'])
   assert.match(retrySlice, /requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/, '重试仅管理员/老师可访问')
   assert.match(retrySlice, /teacherClassScopeError\(actor, role, classId\)/, '重试校验老师班级范围')
   assert.match(retrySlice, /reset_attempts: true/, '重试通过内部通道重置失败次数并推进')
@@ -1435,7 +1429,7 @@ test('后台批阅只展示裁切后的切片图并支持点击预览（切片�
   assert.match(reports, /<CroppedAnswerImage/, '报告仅展示按题裁切的切片图')
 
   // 手动调整切片顺序：后端接口 + 前端按钮
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   const reorderFn = apiPaper.slice(apiPaper.indexOf('async function handlePaperSliceReorder'), apiPaper.indexOf('async function handlePaperProcessingRetry'))
   assert.match(reorderFn, /requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/, '调整顺序仅管理员/老师可用')
   assert.match(reorderFn, /paperSubmissionLib\.isPaperChildData\(cd\)/, '只能调整整卷切分子提交')
@@ -1657,7 +1651,7 @@ test('切片外扩与边框提示（服务端行为）：padVisionCrop 3.5% 外�
 })
 
 test('管理员清理切片与 OCR 文字：只删除切片/派生页/审核并清空 OCR 文本，保留整卷提交与原始图片并自动重切（仅管理员）', () => {
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   const deleteFn = apiPaper.slice(apiPaper.indexOf('async function handlePaperSubmissionDelete'), apiPaper.indexOf('async function handlePaperProcessingRetry'))
   assert.match(deleteFn, /requireStaffRole\(\[ROLES\.ADMIN\]\)/, '清理切片仅管理员可用')
   assert.match(deleteFn, /paperSubmissionLib\.isPaperSubmissionData\(d\)/, '识别整卷提交/子提交')
@@ -1807,7 +1801,7 @@ test('AI 初批提交不再被挤出：列表先取全量再过滤排序截断�
 })
 
 test('管理员恢复旧版误删的整卷提交：找回父提交与来源原图页、清空软删标记、重置并重新切分', () => {
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   const restoreFn = apiPaper.slice(apiPaper.indexOf('async function handlePaperSubmissionRestore'), apiPaper.indexOf('async function handlePaperProcessingIssues'))
   assert.match(restoreFn, /requireStaffRole\(\[ROLES\.ADMIN\]\)/, '恢复误删整卷提交仅管理员可用')
   assert.match(restoreFn, /q\.eq\('data->>deleted_reason', 'admin_delete_paper_submission'\)/, '按旧版删除原因找回被误删记录')
@@ -1862,7 +1856,7 @@ test('后台队列候选扫描不再被历史已完成整卷挤出：按 id 游�
 
 test('待处理队列只装活动任务：完成/失败到上限即离开队列，提交/重切/重试/恢复重新入队', () => {
   const server = SERVER
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   // 入队/离队生命周期
   assert.match(server, /state: 'queued_initial',\s*queue_active: true,\s*submitted_at: at/, '提交整卷进入队列写 queue_active=true')
   assert.match(server, /split_done: true,\s*queue_active: false,/, '切分完成离开待处理队列（queue_active=false）')
@@ -1959,7 +1953,7 @@ test('历史记录/软删除记录不再挤占固定 limit（学员端与报告�
 })
 
 test('历史记录/软删除记录不再挤占固定 limit（API 端）：列表、整卷子提交、报告、发布去重、班级成员全部先分页再过滤', () => {
-  const apiPaper = read('functions/api/handlers/paper.js')
+  const apiPaper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   const apiReport = read('functions/api/handlers/report.js')
   const apiAdmin = read('functions/api/handlers/admin.js')
   // 试卷/题目/作业列表过滤后再截断

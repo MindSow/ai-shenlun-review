@@ -29,7 +29,7 @@ const SHELL = read('src/components/AppShell.jsx')
 const QUESTIONS = read('src/pages/admin/AdminAssignments.jsx')
 const DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' + read('src/features/admin/adminPaperView.js')
 const RUBRICS = read('src/pages/admin/AdminRubrics.jsx')
-const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/paper.js')
+const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
 
 /* ========================================================================== */
 /* 路由与菜单：按对象分菜单                                                     */

@@ -226,7 +226,23 @@ test('后端装配：8 组 handler 按依赖顺序注入、模块依赖完整，
     const factoryStart = mod.indexOf('function create')
     assert.ok(factoryStart > 0, file + ' 缺少 create 工厂')
     // 解构块可能出现在顶层文件或子目录文件里：在整组文本（mod）里找所有 `const {…} = deps || {}`，逐个校验依赖来源
-    const depBlocks = [...mod.matchAll(/const \{([\s\S]*?)\} = deps \|\| \{\}/g)].map((m) => m[1])
+    const depBlocks = []
+    {
+      const lines = mod.split('\n')
+      for (let i = 0; i < lines.length; i += 1) {
+        if (!/^  const \{$/.test(lines[i])) continue
+        let j = i + 1
+        const names = []
+        let ok = false
+        for (; j < lines.length && j < i + 200; j += 1) {
+          if (/^  \} = deps \|\| \{\}$/.test(lines[j])) { ok = true; break }
+          const mm = /^    ([A-Za-z0-9_$]+),?$/.exec(lines[j])
+          if (mm) names.push(mm[1])
+          else break
+        }
+        if (ok) { depBlocks.push(names.join(',')); i = j }
+      }
+    }
     assert.ok(depBlocks.length > 0, file + ' 组内至少应有一处 deps 解构（防止校验空跑）')
     const deps = new Set()
     for (const blk of depBlocks) {
@@ -234,12 +250,16 @@ test('后端装配：8 组 handler 按依赖顺序注入、模块依赖完整，
     }
     const missing = [...deps].filter((d) => !available.has(d))
     assert.deepEqual(missing, [], file + ' 依赖没有来源：' + missing.join(','))
+    // 导出集合：顶层文件 + 子文件里所有 `return { … }` 的对象字段（拆分后 exporter 在子工厂里）
     const topMod = read('functions/api/handlers/' + file)
-    const retAt = topMod.lastIndexOf('\n  return {\n')
-    assert.ok(retAt > 0)
-    const retEnd = topMod.lastIndexOf('\n  }\n}')
-    assert.ok(retEnd > retAt)
-    for (const name of topMod.slice(retAt + 12, retEnd).split('\n').map((x) => x.trim().replace(/,$/, '')).filter(Boolean)) available.add(name)
+    const subMod = exists('functions/api/handlers/' + group) ? tree('functions/api/handlers/' + group) : ''
+    for (const modText of [topMod, subMod]) {
+      for (const m of modText.matchAll(/\n  return \{\n([\s\S]*?)\n  \}/g)) {
+        for (const name of m[1].split('\n').map((x) => x.trim().replace(/,$/, '')).filter(Boolean)) {
+          if (/^[A-Za-z0-9_$]+$/.test(name)) available.add(name)
+        }
+      }
+    }
   }
 })
 
@@ -340,12 +360,12 @@ test('定时触发器（queue tick）：cloudbaserc 有 api 的 timer 触发器�
   assert.match(idx, /evt\.Type === 'Timer'/, '入口识别 CloudBase 定时事件')
   assert.match(idx, /handlePaperProcessingQueueTick/, '定时事件转给队列推进 handler')
   assert.ok(!/paper\.processing\.queue['"]?\s*:/.test(idx), 'HANDLERS 不新增对外 action（不破契约）')
-  const paper = read('functions/api/handlers/paper.js')
+  const paper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   assert.match(paper, /async function handlePaperProcessingQueueTick\(payload\)/, '队列推进 handler')
   assert.match(paper, /kickStudentPaperQueue\(waitMs\)/, '复用内部签名调用 paper.processing.queue')
   assert.match(paper, /const fans = Math\.min\(Math\.max\(Number\(payload && payload\.fanout\) \|\| 4, 1\), 5\)/, '并发风扇 4（1–5 可调）')
   assert.match(paper, /Promise\.all\(calls\)/, '并行触发多实例')
-  assert.match(paper, /handlePaperProcessingQueueTick,/, 'handler 从 createPaperHandlers 导出')
+  assert.match(paper, /handlePaperProcessingQueueTick/, 'handler 从 createPaperHandlers（聚合壳）导出')
 })
 
 test('check-shape：行数只报告不 fail（默认 exit 0），包体预算在限内；--strict 才 fail', () => {

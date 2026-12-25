@@ -176,7 +176,7 @@ test('评分引擎对原型键返回 STRATEGY_UNKNOWN；类目清洗不回填非
 })
 
 test('后端安全修复静态核对：审核鉴权、初始化管理员、密钥 owner、墓碑清理、快照冻结', () => {
-  const api = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/model.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/grading.js') + '\n' + read('functions/api/handlers/submission.js') + '\n' + read('functions/api/handlers/paper.js')
+  const api = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/model.js') + '\n' + read('functions/api/handlers/rubric.js') + '\n' + read('functions/api/handlers/grading.js') + '\n' + read('functions/api/handlers/submission.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   assert.match(api, /async function handleReviewGet\(payload\) \{\n  const auth = await requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/)
   assert.match(api, /async function handleReviewSave\(payload\) \{\n  const auth = await requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/)
   assert.match(api, /async function handleRubricGet\(payload\) \{\n  await requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/)
@@ -344,7 +344,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   }
   assert.match(read('src/pages/admin/AdminComposePanel.jsx') + '\n' + read('src/features/admin/adminPaperView.js'), /保存并入试卷库（\$\{editor\.questions\.length\} 题）/, '保存按钮文案同步为并入试卷库')
   assert.match(read('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js'), /并入试卷库/, '清洗面板按钮与说明同步为并入试卷库')
-  assert.match(read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/paper.js'), /先在「试卷库」新建或进入一套试题/, '后端提示同步为试卷库')
+  assert.match(read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper'), /先在「试卷库」新建或进入一套试题/, '后端提示同步为试卷库')
 
   // 题库页重排为「添加试卷 / 管理试卷 / 回收站」三个页签；左侧导航已有采分点库，不再放重复链接
   assert.match(assignmentsPage, /import \{[^}]*Tabs[^}]*\} from 'antd'/, '题库页用 antd Tabs 分页签')

@@ -66,6 +66,11 @@ export function fnSource(name, dirs) {
   for (const dirRel of list) {
     const dir = path.join(ROOT, dirRel)
     if (!fs.existsSync(dir)) continue
+    if (fs.statSync(dir).isFile()) {
+      // 允许直接传文件路径
+      files.push(dir)
+      continue
+    }
     const visit = (d) => {
       for (const e of fs.readdirSync(d, { withFileTypes: true })) {
         const full = path.join(d, e.name)
