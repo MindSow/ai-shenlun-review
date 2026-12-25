@@ -22,7 +22,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { RUNTIME_ROOTS, RUNTIME_ROOT_FILES, SKIP_WALK, toPosix, isDevPath, isRuntimePath, walkFiles, runtimeFiles } from './runtime-files.mjs'
+import { RUNTIME_ROOTS, RUNTIME_ROOT_FILES, SKIP_WALK, toPosix, isDevPath, isRuntimePath, walkFiles, runtimeFiles } from './pkg-files.mjs'
 
 const SCRIPT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_REPO = 'C:/github-export/ai-shenlun-review'

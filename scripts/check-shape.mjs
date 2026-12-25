@@ -16,7 +16,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runtimePackageStats } from './runtime-files.mjs'
+import { runtimePackageStats } from './pkg-files.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const STRICT = process.argv.includes('--strict')

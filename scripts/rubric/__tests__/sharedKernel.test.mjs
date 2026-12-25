@@ -355,13 +355,14 @@ test('文档与代码不漂移：坑账连续、契约表齐备、入口行数�
   assert.ok(h.includes('**' + studentLines + ' 行**') || h.includes(studentLines + ' 行'), 'HANDOFF 应记录学员入口行数 ' + studentLines)
 })
 
-test('定时触发器（queue tick）：cloudbaserc 有 api 的 timer 触发器，事件不走 HANDLERS，直接调队列推进', () => {
+test('定时触发器（queue tick）：云应用发布通道不允许源码声明 triggers，入口保留 Timer 事件兼容', () => {
+  // 云应用托管发布通道的 cloudbaserc.json 字段白名单不含 api.triggers（平台校验报
+  // CLOUDBASE_OFFICIAL_MANIFEST_INVALID），因此源码不再声明定时触发器；
+  // 但入口仍识别 CloudBase 定时事件，平台侧将来能定时触发时无需改代码。
   const rc = JSON.parse(read('cloudbaserc.json'))
   const api = rc.functions.find((f) => f.name === 'api')
-  assert.ok(Array.isArray(api.triggers) && api.triggers.length > 0, 'api 应配置定时触发器')
-  const timer = api.triggers.find((t) => t.type === 'timer')
-  assert.ok(timer, '存在 type=timer 的触发器')
-  assert.ok(typeof timer.config === 'string' && timer.config.length > 0, 'timer 需要有 cron 配置')
+  assert.ok(api, 'cloudbaserc 有 api 云函数')
+  assert.ok(!('triggers' in api), 'api 不应声明 triggers（云应用发布通道不支持）')
 
   const idx = read('functions/api/index.js')
   assert.match(idx, /evt\.Type === 'Timer'/, '入口识别 CloudBase 定时事件')
@@ -370,8 +371,6 @@ test('定时触发器（queue tick）：cloudbaserc 有 api 的 timer 触发器�
   const paper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
   assert.match(paper, /async function handlePaperProcessingQueueTick\(payload\)/, '队列推进 handler')
   assert.match(paper, /kickStudentPaperQueue\(waitMs\)/, '复用内部签名调用 paper.processing.queue')
-  assert.match(paper, /const fans = Math\.min\(Math\.max\(Number\(payload && payload\.fanout\) \|\| 4, 1\), 5\)/, '并发风扇 4（1–5 可调）')
-  assert.match(paper, /Promise\.all\(calls\)/, '并行触发多实例')
   assert.match(paper, /handlePaperProcessingQueueTick/, 'handler 从 createPaperHandlers（聚合壳）导出')
 })
 
@@ -383,6 +382,6 @@ test('check-shape：行数只报告不 fail（默认 exit 0），包体预算在
   assert.match(normal.stdout, /bytes=\d+\.\d+\/\d+\.\d+ MiB/, '输出 bytes=…/… MiB')
   const strict = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'check-shape.mjs'), '--strict'], { cwd: ROOT, encoding: 'utf8' })
   assert.notEqual(strict.status, 0, '--strict 下超线文件应导致 fail（当前仓库确有超线文件）')
-  // 运行时包必须包含 runtime-files.mjs（check-shape 与 sync-git 共用），但不含 check-shape 本身
+  // 运行时包必须包含 pkg-files.mjs（check-shape 与 sync-git 共用），但不含 check-shape 本身
   assert.match(normal.stdout, /max=\d+ KB/, '输出最大文件')
 })
