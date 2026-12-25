@@ -148,6 +148,7 @@ export default function StudentReports({ route, me, onNavigate }) {
           </Typography.Text>
         </div>
         <Space className="page-head__extra">
+          <Button onClick={load}>刷新报告</Button>
           <Button type="primary" onClick={() => onNavigate('#/student/submit')}>
             上传作答
           </Button>

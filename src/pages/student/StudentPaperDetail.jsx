@@ -307,7 +307,7 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
                 />
               ) : null}
               {paperView.loading && !paperView.data ? (
-                <Typography.Text type="secondary">正在读取提交记录…</Typography.Text>
+                <LoadingBlock message="正在读取提交记录…" />
               ) : paperView.error && !paperView.data ? (
                 <ErrorBanner error={paperView.error} title="提交记录加载失败" onRetry={loadPaperView} />
               ) : records.length === 0 ? (

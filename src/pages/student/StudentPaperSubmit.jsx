@@ -18,6 +18,7 @@ import {
 } from '@ant-design/icons'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
+import LoadingBlock from '../../components/LoadingBlock.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
 import {
   addPaperSubmissionPage,
@@ -293,7 +294,7 @@ export default function StudentPaperSubmit({ paperKey, paperTitle, fallbackQuest
       }
     >
       {loading && !view ? (
-        <Typography.Text type="secondary">正在读取整卷提交状态…</Typography.Text>
+        <LoadingBlock message="正在读取整卷提交状态…" />
       ) : null}
 
       {error ? (

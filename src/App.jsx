@@ -105,7 +105,7 @@ const ROUTES = [
   { pattern: '#/student/assignments', name: 'student.assignments', component: StudentAssignments, roles: [ROLES.STUDENT], nav: true, studentArea: true, title: '我的作业' },
   // 学员试卷详情：先给定资料，下面按题号排列各题（从「我的作业」按试卷列表点进）
   { pattern: '#/student/paper/:id', name: 'student.paper', component: StudentPaperDetail, roles: [ROLES.STUDENT], nav: false, studentArea: true, title: '试卷详情' },
-  { pattern: '#/student/submit', name: 'student.submit', component: StudentSubmit, roles: [ROLES.STUDENT], nav: true, studentArea: true, title: '提交作答' },
+  { pattern: '#/student/submit', name: 'student.submit', component: StudentSubmit, roles: [ROLES.STUDENT], nav: true, studentArea: true, title: '上传作答' },
   { pattern: '#/student/reports', name: 'student.reports', component: StudentReports, roles: [ROLES.STUDENT], nav: true, studentArea: true, title: '我的报告' },
   // 审核队列/工作台：后端 review.get / review.save 允许管理员与老师共同使用（AI 初批页两个角色都能进，
   // 管理员从这里跳审核工作台不能只给老师；否则前端会先拦成 403，与后端权限不一致）
@@ -336,13 +336,13 @@ export default function App() {
               我的作业
             </Button>
             <Button type="text" size="small" href="#/student/submit">
-              提交作答
+              上传作答
             </Button>
             <Button type="text" size="small" href="#/student/reports">
               我的报告
             </Button>
             <Button type="text" size="small" href="#/student/login">
-              我的登录
+              学员登录
             </Button>
           </nav>
         </header>

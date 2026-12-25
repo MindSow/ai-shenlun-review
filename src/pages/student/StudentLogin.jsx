@@ -26,6 +26,7 @@ import {
 } from 'antd'
 import { ArrowLeftOutlined, LoginOutlined, ReadOutlined } from '@ant-design/icons'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
+import LoadingBlock from '../../components/LoadingBlock.jsx'
 import {
   readStudentToken,
   studentLogin,
@@ -140,7 +141,7 @@ export default function StudentLogin({ route, me, onNavigate }) {
         {session.checking ? (
           <Space style={{ padding: '8px 0' }}>
             <Spin size="small" />
-            <Typography.Text type="secondary">正在检查登录状态…</Typography.Text>
+            <LoadingBlock message="正在检查登录状态…" />
           </Space>
         ) : null}
 
@@ -169,7 +170,7 @@ export default function StudentLogin({ route, me, onNavigate }) {
               <Button type="primary" href="#/student/assignments">
                 进入我的作业
               </Button>
-              <Button href="#/student/submit">提交作答</Button>
+              <Button href="#/student/submit">上传作答</Button>
               <Button href="#/student/reports">我的报告</Button>
               <Button onClick={checkSession}>刷新状态</Button>
               <Button danger onClick={handleLogout}>

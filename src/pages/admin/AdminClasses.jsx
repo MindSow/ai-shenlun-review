@@ -166,23 +166,25 @@ export default function AdminClasses({ route, me, onNavigate }) {
 
   /** 复制邀请码。剪贴板不可用（http、隐私模式）时退回手动选中提示。 */
   const [copyHint, setCopyHint] = useState('')
+  const [copyHintTone, setCopyHintTone] = useState('success')
 
   function copyCode(code) {
     if (!code) return
     const text = String(code)
 
     function done() {
-      setCopyHint('已复制：' + text)
+      // 只走统一反馈（Toast）；页内 Alert 用于「复制失败/不支持」这类需要读的提示
       notifySuccess('已复制：' + text)
-      window.setTimeout(() => setCopyHint(''), 2500)
     }
 
     if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
       navigator.clipboard.writeText(text).then(done, function () {
+        setCopyHintTone('warning')
         setCopyHint('复制失败，请手动记下：' + text)
       })
       return
     }
+    setCopyHintTone('warning')
     setCopyHint('当前环境不支持自动复制，请手动记下：' + text)
   }
 
@@ -194,6 +196,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
       const data = await getClassInviteCode(classId, false)
       setInviteState({ busy: false, error: null, code: data.invite_code || '' })
       if (data.invite_code) {
+        setCopyHintTone('success')
         setCopyHint('已生成邀请码：' + data.invite_code)
         window.setTimeout(() => setCopyHint(''), 3000)
       }
@@ -471,7 +474,7 @@ export default function AdminClasses({ route, me, onNavigate }) {
   return (
     <>
       {copyHint ? (
-        <Alert type="success" showIcon message={copyHint} style={{ marginBottom: 12 }} />
+        <Alert type={copyHintTone} showIcon message={copyHint} style={{ marginBottom: 12 }} />
       ) : null}
       {classesState.error ? (
         <ErrorBanner error={classesState.error} title="班级列表加载失败" onRetry={loadClasses} />

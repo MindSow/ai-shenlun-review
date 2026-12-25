@@ -310,7 +310,17 @@ export default function AdminQuestionDetail({ route, me, onNavigate }) {
               {editing ? '收起编辑' : '编辑题目'}
             </Button>
           ) : null}
-          <Button onClick={() => onNavigate('#/admin/assignments')}>
+          <Button
+            onClick={() => {
+              load()
+              loadClasses()
+              loadRubrics()
+            }}
+            loading={state.loading}
+          >
+            刷新
+          </Button>
+          <Button onClick={() => onNavigate('#/admin/assignments?tab=manage')}>
             ← 返回试卷库
           </Button>
         </div>
