@@ -3,6 +3,7 @@
  * 只依赖 result 与 submissionId。
  */
 import { Button, Card, Space, Table, Tag, Typography } from 'antd'
+import InfoTip from '../../components/InfoTip.jsx'
 import { FINDING_STATUS_LABEL } from '../../lib/constants.js'
 import { statusTagColor } from '../../features/grading/gradingPresentation.jsx'
 

@@ -6,7 +6,10 @@ import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography } fro
 import ErrorBanner from '../../../components/ErrorBanner.jsx'
 import MaterialTabs from '../../../components/MaterialTabs.jsx'
 import InfoTip from '../../../components/InfoTip.jsx'
-import { PACK_REVIEW_STATUS } from '../../../features/paper/paperPack.js'
+import { PACK_REVIEW_STATUS, requirementsToText, rubricSum } from '../../../features/paper/paperPack.js'
+import { ANSWER_ELEMENTS, MATERIAL_SCOPES, getSubtypeMeta } from '../../../features/rubric/taxonomy.js'
+import { ORIGIN_LABEL, TYPE_OPTIONS, blockingText } from '../../../features/paper/paperCleanView.js'
+import { QUESTION_TYPE_LABEL } from '../../../lib/constants.js'
 
 export default function CleanJobCard({
   job,
