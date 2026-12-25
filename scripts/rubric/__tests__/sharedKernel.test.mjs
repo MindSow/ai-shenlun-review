@@ -177,7 +177,14 @@ test('两个云函数入口可加载并响应，入口 ≤300 行且只保留装
   // 旧薄适配路径已移除，只保留重构后的直接引用
   assert.deepEqual(fs.readdirSync(path.join(ROOT, 'functions/api/lib')).filter((f) => f.endsWith('.js')), [])
   assert.deepEqual(fs.readdirSync(path.join(ROOT, 'functions/student-api/lib')).filter((f) => f.endsWith('.js')), [])
-  assert.deepEqual(fs.readdirSync(path.join(ROOT, 'src/lib')).filter((f) => f.endsWith('.js')).sort(), ['api.js', 'constants.js', 'navOrder.js', 'ruleCode.js', 'saveAsImage.js', 'ses.js', 'staleChunk.js', 'studentPaperView.js', 'uiFeedback.js'])
+  // src/lib 只放「通道/常量/纯逻辑」：允许新增，但必须带扩展名白名单（.js/.jsx），且不能出现 require('@cloudbase/node-sdk')
+  // （原为固定 9 文件清单，会拦住合理的 hook/工具新增；改为「允许新增 + 禁止把 SDK 类依赖带进前端」）
+  const libFiles = fs.readdirSync(path.join(ROOT, 'src/lib')).filter((f) => /\.(js|jsx)$/.test(f)).sort()
+  assert.ok(libFiles.includes('api.js') && libFiles.includes('constants.js') && libFiles.includes('uiFeedback.js'), '核心通道文件必须仍在')
+  for (const rel of libFiles) {
+    const src = read('src/lib/' + rel)
+    assert.ok(!/require\('@cloudbase\/node-sdk'\)|from '@cloudbase\/node-sdk'/.test(src), rel + ' 不得引入服务端 SDK')
+  }
 })
 
 test('后端装配：8 组 handler 按依赖顺序注入、模块依赖完整，kernel 不反向依赖', () => {

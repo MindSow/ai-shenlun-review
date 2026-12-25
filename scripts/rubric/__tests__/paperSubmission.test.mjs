@@ -1746,19 +1746,21 @@ test('去水印功能已全部移除：不再做水印检测/擦除/水印提示
 
 test('重新切分成功/失败有明确提示：自动轮询到完成弹成功提示并显示结果，失败弹错误提示', () => {
   const teacher = read('src/pages/teacher/TeacherPaperReview.jsx')
-  assert.match(teacher, /import \{[^}]*\bmessage\b[^}]*\} from 'antd'/, '引入 antd message 用于操作结果提示')
+  // 操作结果提示：允许 antd 静态 message 或统一反馈桥（notifySuccess/notifyError/notifyInfo）——
+  // 统一桥走 App.useApp 上下文，主题/语言与弹层一致；两种都算「有明确提示」
+  assert.ok(/import \{[^}]*\bmessage\b[^}]*\} from 'antd'/.test(teacher) || /from '\.\.\/\.\.\/lib\/uiFeedback\.js'/.test(teacher), '引入操作结果提示（antd message 或统一反馈桥）')
   assert.match(teacher, /const resplitWatchRef = useRef\(false\)/, '记录是否正在等待重新切分结果')
   assert.match(teacher, /const notifyResplitState = useCallback\(\(data\) => \{/, '提供重新切分状态提示函数')
   assert.match(teacher, /if \(parentData\.split_done === true\) \{[\s\S]{0,260}resplitWatchRef\.current = false[\s\S]{0,260}重新切分完成[\s\S]{0,140}已生成 \$\{count\} 题切片/, '切分完成提示生成题切片数（重试时提示后台处理完成）')
-  assert.match(teacher, /message\.success\(text\)/, '切分完成用 success 提示')
-  assert.match(teacher, /String\(processingInfo\.status \|\| ''\) === 'failed'[\s\S]{0,320}重新切分失败[\s\S]{0,160}message\.error\(text\)/, '切分失败提示原因并用 error 弹窗')
+  assert.match(teacher, /(?:message\.success|notifySuccess)\(text\)/, '切分完成用 success 提示')
+  assert.match(teacher, /String\(processingInfo\.status \|\| ''\) === 'failed'[\s\S]{0,320}重新切分失败[\s\S]{0,160}(?:message\.error|notifyError)\(text\)/, '切分失败提示原因并用 error 弹窗')
   assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,120}await resplitPaperSubmission\(submissionId\)/, '开始重新切分时先开启结果监听再调用接口')
-  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,260}await deletePaperSubmission\(submissionId\)[\s\S]{0,320}message\.info\('已清理切片并开始重新切分，完成后会自动提示新切片结果…'\)/, '清理切片后同样开启监听并提示将自动通知')
+  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,260}await deletePaperSubmission\(submissionId\)[\s\S]{0,320}(?:message\.info|notifyInfo)\('已清理切片并开始重新切分，完成后会自动提示新切片结果…'\)/, '清理切片后同样开启监听并提示将自动通知')
   assert.match(teacher, /已清理切片与 OCR 识别文字，保留原始提交图片，正在按新规则重新切分…（切分完成后会自动提示）/, '清理切片横幅说明完成后会提示')
   assert.match(teacher, /resplitWatchRef\.current = 'retry'[\s\S]{0,120}await retryPaperProcessingIssue\(submissionId\)/, '重试后台处理同样开启完成提示')
-  assert.match(teacher, /message\.info\('已重新启动后台处理，完成后会自动提示切片结果…'\)/, '重试后台处理立即给 info 提示')
-  assert.match(teacher, /message\.info\('已开始重新切分，完成后会自动提示新切片结果…'\)/, '开始重新切分立即给 info 提示')
-  assert.match(teacher, /message\.info[\s\S]{0,260}setRetryNotice\(\{ tone: 'info', text: '已开始重新切分（重新判方向\/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' \}\)/, '页内横幅同步显示切分中与将自动提示')
+  assert.match(teacher, /(?:message\.info|notifyInfo)\('已重新启动后台处理，完成后会自动提示切片结果…'\)/, '重试后台处理立即给 info 提示')
+  assert.match(teacher, /(?:message\.info|notifyInfo)\('已开始重新切分，完成后会自动提示新切片结果…'\)/, '开始重新切分立即给 info 提示')
+  assert.match(teacher, /(?:message\.info|notifyInfo)[\s\S]{0,260}setRetryNotice\(\{ tone: 'info', text: '已开始重新切分（重新判方向\/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' \}\)/, '页内横幅同步显示切分中与将自动提示')
   assert.match(teacher, /const data = await getPaperSubmissionForTeacher\(submissionId\)\n      setState\(\{ loading: false, error: null, data: data \|\| null \}\)\n      notifyResplitState\(data\)/, '手动刷新/加载时也检查切分是否完成')
   assert.match(teacher, /setState\(\{ loading: false, error: null, data: data \|\| null \}\)\n            notifyResplitState\(data\)\n            schedule\(\)/, '自动轮询拿到数据后触发完成/失败提示')
   assert.match(teacher, /resplitWatchRef\.current = false/, '失败/完成后停止监听避免重复提示')

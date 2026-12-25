@@ -11,7 +11,7 @@
  * 汇总分只读取后端已落库的 final_score。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Button, Card, Input, Popconfirm, Space, Tag, Typography, message } from 'antd'
+import { Alert, Button, Card, Input, Popconfirm, Space, Tag, Typography } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowLeftOutlined,
@@ -22,6 +22,7 @@ import {
   ScanOutlined
 } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
+import { notifyError, notifyInfo, notifySuccess } from '../../lib/uiFeedback.js'
 import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import InfoTip from '../../components/InfoTip.jsx'
@@ -98,7 +99,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       resplitWatchRef.current = false
       const count = Array.isArray(data.questions) ? data.questions.length : 0
       const text = `${resplitWatchRef.current === 'retry' ? '后台处理完成' : '重新切分完成'}：已生成 ${count} 题切片`
-      message.success(text)
+      notifySuccess(text)
       setRetryNotice({ tone: 'success', text })
       return
     }
@@ -106,7 +107,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       const prefix = resplitWatchRef.current === 'retry' ? '后台处理失败' : '重新切分失败'
       resplitWatchRef.current = false
       const text = `${prefix}：${String(processingInfo.error || '后台处理失败')}`
-      message.error(text)
+      notifyError(text)
       setRetryNotice({ tone: 'error', text })
     }
   }, [])
@@ -212,7 +213,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     resplitWatchRef.current = 'retry'
     try {
       await retryPaperProcessingIssue(submissionId)
-      message.info('已重新启动后台处理，完成后会自动提示切片结果…')
+      notifyInfo('已重新启动后台处理，完成后会自动提示切片结果…')
       setRetryNotice({ tone: 'success', text: '已重新启动后台处理，页面每几秒自动刷新；处理完成后会自动提示' })
     } catch (error) {
       resplitWatchRef.current = false
@@ -237,7 +238,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       answerOwnerRef.current = {}
       setOcrStates({})
       setAnswers({})
-      message.info('已开始重新切分，完成后会自动提示新切片结果…')
+      notifyInfo('已开始重新切分，完成后会自动提示新切片结果…')
       setRetryNotice({ tone: 'info', text: '已开始重新切分（重新判方向/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' })
     } catch (error) {
       resplitWatchRef.current = false
@@ -280,7 +281,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     resplitWatchRef.current = 'resplit'
     try {
       await deletePaperSubmission(submissionId)
-      message.info('已清理切片并开始重新切分，完成后会自动提示新切片结果…')
+      notifyInfo('已清理切片并开始重新切分，完成后会自动提示新切片结果…')
       setRetryNotice({ tone: 'success', text: '已清理切片与 OCR 识别文字，保留原始提交图片，正在按新规则重新切分…（切分完成后会自动提示）' })
       await load()
     } catch (error) {
