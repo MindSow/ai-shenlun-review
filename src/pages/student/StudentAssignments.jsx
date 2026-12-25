@@ -13,6 +13,7 @@ import { Button, Card, Space, Tag, Typography } from 'antd'
 import { FileTextOutlined, RightOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
+import StudentFlowSteps from '../../components/StudentFlowSteps.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import { listAssignments, readStudentToken } from '../../lib/api.js'
@@ -74,11 +75,15 @@ export default function StudentAssignments({ route, me, onNavigate }) {
           <Button onClick={load} loading={state.loading}>
             刷新作业
           </Button>
-          <Button type="primary" onClick={() => onNavigate('#/student/reports')}>
+          <Button type="primary" onClick={() => onNavigate('#/student/submit')}>
+            上传作答
+          </Button>
+          <Button onClick={() => onNavigate('#/student/reports')}>
             我的报告
           </Button>
         </Space>
       </div>
+      <StudentFlowSteps current={0} />
 
       {state.error ? (
         <ErrorBanner error={state.error} title="作业列表加载失败" onRetry={load} />

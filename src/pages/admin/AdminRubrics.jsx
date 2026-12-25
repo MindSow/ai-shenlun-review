@@ -706,7 +706,7 @@ export default function AdminRubrics({ route, me, onNavigate }) {
             dataSource={visibleRubricRows}
             rowKey="__rowKey"
             pagination={false}
-            locale={{ emptyText: rubricKeyword.trim() ? '没有匹配的采分点，清空搜索关键字试试' : '还没有入库的采分点，可在下方生成并导入' }}
+            locale={{ emptyText: '没有符合条件的采分点（可调整或清空搜索关键字）' }}
             scroll={{ x: 'max-content' }}
           />
         </Card>

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Button, Card, Space, Table, Tag, Typography } from 'antd'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
+import StudentFlowSteps from '../../components/StudentFlowSteps.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
@@ -156,6 +157,7 @@ export default function StudentReports({ route, me, onNavigate }) {
           </Button>
         </Space>
       </div>
+      <StudentFlowSteps current={3} />
 
       {state.error ? (
         <ErrorBanner error={state.error} title="报告列表加载失败" onRetry={load} />

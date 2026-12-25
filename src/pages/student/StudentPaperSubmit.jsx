@@ -121,6 +121,17 @@ export default function StudentPaperSubmit({ paperKey, paperTitle, fallbackQuest
     writeLocalCache(paperKey, localPages)
   }, [paperKey, localPages])
 
+  // 从试卷详情点「下一步：上传作答」进来时地址带 #submit：滚到提交面板，避免落到页面顶部找不到入口
+  const submitCardRef = useRef(null)
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (!window.location.hash.endsWith('#submit')) return
+    const node = submitCardRef.current
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [paperKey])
+
   const handleUploadFiles = useCallback(
     async (fileList) => {
       if (busyRef.current) return
@@ -272,6 +283,7 @@ export default function StudentPaperSubmit({ paperKey, paperTitle, fallbackQuest
 
   return (
     <Card
+      ref={submitCardRef}
       className="student-paper__submit"
       title={
         <Space size={8} wrap>

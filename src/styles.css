@@ -1176,3 +1176,20 @@ textarea {
   max-height: none;
   object-fit: fill;
 }
+
+/* 学员主流程步骤条（我的作业 → 试卷详情 → 上传作答 → 我的报告） */
+.student-flow {
+  background: #fafafa;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  padding: 10px 14px 6px;
+}
+.student-flow__steps {
+  max-width: 100%;
+}
+.student-flow__steps .ant-steps-item-title {
+  font-size: 13px;
+}
+.student-flow__steps .ant-steps-item-description {
+  font-size: 12px;
+}

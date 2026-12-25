@@ -12,6 +12,7 @@ import { Alert, Button, Card, Input, Select, Tag, Typography, Upload } from 'ant
 import { UploadOutlined } from '@ant-design/icons'
 import { LoginRequired } from '../../components/AppShell.jsx'
 import EmptyState from '../../components/EmptyState.jsx'
+import StudentFlowSteps from '../../components/StudentFlowSteps.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import StatusBadge from '../../components/StatusBadge.jsx'
@@ -280,6 +281,13 @@ export default function StudentSubmit({ route, me, onNavigate }) {
           多页图片 → 草稿 → 待初批（状态推进由后端裁决）
         </Typography.Text>
       </header>
+      <StudentFlowSteps current={2} />
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button onClick={() => onNavigate('#/student/assignments')}>← 上一步：我的作业</Button>
+        <Button type="primary" onClick={() => onNavigate('#/student/reports')}>
+          下一步：我的报告
+        </Button>
+      </Space>
 
       {assignmentsState.error ? (
         <ErrorBanner error={assignmentsState.error} title="作业列表加载失败" onRetry={load} />

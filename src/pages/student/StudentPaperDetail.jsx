@@ -17,6 +17,7 @@ import EmptyState from '../../components/EmptyState.jsx'
 import ErrorBanner from '../../components/ErrorBanner.jsx'
 import LoadingBlock from '../../components/LoadingBlock.jsx'
 import MaterialTabs from '../../components/MaterialTabs.jsx'
+import StudentFlowSteps from '../../components/StudentFlowSteps.jsx'
 import StudentPaperSubmit from './StudentPaperSubmit.jsx'
 import { getPaperSubmissionView, listAssignments, readStudentToken, removePaperSubmission } from '../../lib/api.js'
 import { QUESTION_TYPE_LABEL, SUBMISSION_STATE_LABEL, hasReport } from '../../lib/constants.js'
@@ -164,8 +165,17 @@ export default function StudentPaperDetail({ route, me, onNavigate }) {
           >
             刷新试卷
           </Button>
+          {paperKey && paperKey !== UNFILED_KEY ? (
+            <Button
+              type="primary"
+              onClick={() => onNavigate('#/student/paper/' + encodeURIComponent(paperKey) + '#submit')}
+            >
+              下一步：上传作答
+            </Button>
+          ) : null}
         </Space>
       </div>
+      <StudentFlowSteps current={1} />
 
       {state.error ? (
         <ErrorBanner error={state.error} title="试卷加载失败" onRetry={load} />
