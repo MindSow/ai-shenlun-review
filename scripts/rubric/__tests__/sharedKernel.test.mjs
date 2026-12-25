@@ -26,7 +26,7 @@ function walk(rel) {
 
 // 清单单一来源：与 scripts/sync-shared.mjs 共用同一份（不再各写一份，避免改一份忘一份）
 import { LISTS } from '../../sync-shared.mjs'
-import { tree } from './_helpers/source.mjs'
+import { tree, fnSource } from './_helpers/source.mjs'
 const API_ONLY = LISTS.API_ONLY_PREFIXES
 const STUDENT_ONLY = LISTS.STUDENT_ONLY_PREFIXES
 const RUNTIME_SKIP_API = LISTS.RUNTIME_SKIP.api
@@ -372,6 +372,37 @@ test('定时触发器（queue tick）：云应用发布通道不允许源码声�
   assert.match(paper, /async function handlePaperProcessingQueueTick\(payload\)/, '队列推进 handler')
   assert.match(paper, /kickStudentPaperQueue\(waitMs\)/, '复用内部签名调用 paper.processing.queue')
   assert.match(paper, /handlePaperProcessingQueueTick/, 'handler 从 createPaperHandlers（聚合壳）导出')
+})
+
+test('方案 A · 在线页面心跳（paper.processing.tick）：员工通道 + 无积压短路 + 20s 共享节流 + 复用同一 worker', () => {
+  const idx = read('functions/api/index.js')
+  assert.match(idx, /'paper\.processing\.tick': handlePaperProcessingTick/, 'HANDLERS 注册 tick（员工通道）')
+  const paper = read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
+  const tick = fnSource('handlePaperProcessingTick', ['functions/api/handlers/paper/submission.js'])
+  assert.match(tick, /requireStaffRole\(\[ROLES\.ADMIN, ROLES\.TEACHER\]\)/, '仅教师/管理员可用')
+  assert.match(tick, /countPendingPaperQueue/, '先数有没有待处理整卷')
+  assert.match(tick, /if \(!pending\)[\s\S]{0,240}pending: 0[\s\S]{0,60}started: false/, '无积压直接返回，不碰 worker')
+  assert.match(paper, /const PAPER_TICK_THROTTLE_MS = 20000/, '共享节流 20 秒')
+  assert.match(paper, /const PAPER_TICK_THROTTLE_CONFIG_ID = 'paper\.processing\.tick\.throttle'/, '节流存 app_config 一行（跨实例共享）')
+  assert.match(tick, /readPaperTickLastAt\(\)/, '读共享节流时间')
+  assert.match(tick, /writePaperTickLastAt\(now\)/, '写共享节流时间')
+  assert.match(tick, /kickStudentPaperQueue\(waitMs\)/, '复用现有内部签名通道与同一套 worker/租约')
+  assert.match(tick, /waitMs = Math\.min\(Math\.max\(Number\(payload && payload\.wait_ms\) \|\| 12000, 5000\), 20000\)/, '单次推进 5–20 秒（默认 12 秒）')
+  assert.match(paper, /handlePaperProcessingTick/, 'handler 从 createPaperHandlers（聚合壳）导出')
+
+  // 前端：api 封装 + AppShell 可见心跳（仅教师/管理员，页面隐藏即停）
+  assert.match(read('src/lib/api.js'), /export const tickPaperProcessingQueue = \(\) =>[\s\S]{0,120}paper\.processing\.tick/, '前端封装 tick')
+  const shell = read('src/components/AppShell.jsx')
+  assert.match(shell, /import \{ tickPaperProcessingQueue \} from '\.\.\/lib\/api\.js'/, 'AppShell 引入 tick')
+  assert.match(shell, /role === ROLES\.ADMIN \|\| role === ROLES\.TEACHER/, '仅教师/管理员角色启用心跳')
+  assert.match(shell, /document\.visibilityState !== 'visible'/, '页面不可见时不调用')
+  assert.match(shell, /setInterval\(beat, 50000\)/, '每 50 秒一次心跳（45–60s 区间）')
+  assert.match(shell, /visibilitychange/, '切回可见时立即补一次')
+
+  // 契约：tick 在 actions.json 中登记为 api 通道（HANDLERS 与契约一一对应）
+  const manifest = JSON.parse(read('shared/contracts/actions.json'))
+  assert.ok(manifest.actions['paper.processing.tick'], '契约包含 paper.processing.tick')
+  assert.deepEqual(manifest.actions['paper.processing.tick'].channels, ['api'], 'tick 仅员工通道')
 })
 
 test('check-shape：行数只报告不 fail（默认 exit 0），包体预算在限内；--strict 才 fail', () => {

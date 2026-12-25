@@ -323,7 +323,7 @@ assignments（question_id + class_id + 版本快照）
 | **作答图片识别准确率有限** | 学员作业页可拍照/选图上传作答图片（0.1.104，存 `submission_pages.image_data`）；识别为本机 tesseract.js chi_sim OCR 生成可改草稿（印刷体/工整手写较稳，潦草手写误差大），原图保留可对照；**未接多模态视觉模型** | 手写批改准确率要求高时，接云端多模态视觉模型或更高精度手写 OCR；铁律不变 |
 | **小程序未验证** | 微信 web-view 能否带登录态存在不确定性；业务域名校验文件能否放域名根目录也未确认 | 先验收 H5，再评估小程序 |
 | **deduct 策略未实现** | 只有 assign | 按任务书冻结决策，不实现 |
-| **后端入口已达标（api + student-api）** | `functions/api/index.js` **173 行**、`functions/student-api/server.js` **186 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
+| **后端入口已达标（api + student-api）** | `functions/api/index.js` **174 行**、`functions/student-api/server.js` **186 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
 
 ---
 
@@ -386,6 +386,7 @@ assignments（question_id + class_id + 版本快照）
 | 51 | 云应用部署失败：`CLOUDBASE_OFFICIAL_MANIFEST_INVALID`「cloudbaserc.json 包含平台不支持的字段 triggers」 | 云应用托管发布通道对 `cloudbaserc.json` 字段做白名单校验，不允许源码声明云函数定时触发器（CloudBase 本身有能力，但这条通道不放行）；平台在流水线阶段才报，本地构建与测试不报 | 从 `cloudbaserc.json` 删除 `api.triggers`（函数基本声明保留）；入口仍识别 `evt.Type === 'Timer'` 并走 `handlePaperProcessingQueueTick`；测试改为「不声明 triggers + 入口保留 Timer 兼容」；需要定时巡检只能走平台侧支持的触发方式（v0.1.217 / 部署 0.1.226） |
 | 52 | 云应用源码准备失败：`RESERVED_PATH`「`scripts/runtime-files.mjs`: 源码包含私密或宿主文件」 | 与坑 10 同源：文件名命中平台保留词 `runtime` 被黑名单扫描拦下；该文件只是本地打包工具，不含密钥 | 改名 `scripts/pkg-files.mjs` 并同步 `scripts/sync-git.mjs`、`scripts/check-shape.mjs` 的 import；新增开发脚本避免用 `runtime` 命名 |
 | 53 | 部署后页面标题显示 v0.1.217、平台部署记录却显示 0.1.226 | 发 tag 时 `package.json` 仍停在 0.1.216；平台按「向上递增」分配部署版本号 | 发 tag 前同步 `package.json` version 与 `AppShell.jsx` 标题版本，与 tag 对齐；平台版本号以部署记录为准（两者跑同一份源码） |
+| 54 | 定时触发器被平台禁用后，队列无人访问就停着不动 | 云应用发布通道不允许源码声明 `triggers`（坑 51）；队列设计上依赖「有人提交/有人打开列表/点重试」触发 | 方案 A：`paper.processing.tick`（员工通道）现数积压 → 无积压直接返回 → `app_config` 一行 20s 共享节流 → 复用 `kickStudentPaperQueue(12s)`；`AppShell` 在教师/管理员页面**可见**时每 50 秒调一次心跳，隐藏/关闭即停。定时巡检仍不可用，需真无人值守时走方案 B（外部定时器 + 受保护入口，待平台确认能力） |
 
 ---
 

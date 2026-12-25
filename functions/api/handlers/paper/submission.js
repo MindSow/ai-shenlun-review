@@ -45,6 +45,7 @@ function createSubmissionHandlers(deps, siblings) {
     REVIEW_QUEUE_STATES,
     reviewDiff,
     ROLES,
+    rdb,
     rubricDraft,
     sortQuestionsByNo,
     STATES,
@@ -657,6 +658,117 @@ async function handlePaperSubmissionRestore(payload) {
   return ok({ restored_total: restored.length, restored_pages: restoredPages, items: restored })
 }
 
+/** 心跳节流配置：app_config 的一行（全局共享），20 秒内只认真执行一次 */
+const PAPER_TICK_THROTTLE_CONFIG_ID = 'paper.processing.tick.throttle'
+const PAPER_TICK_THROTTLE_MS = 20000
+
+/** 读共享节流时间戳（毫秒）；失败返回 0（不节流，宁可多跑一次） */
+async function readPaperTickLastAt() {
+  try {
+    const rows = await query('app_config', function (q) {
+      return q.eq('id', PAPER_TICK_THROTTLE_CONFIG_ID).limit(1)
+    })
+    const data = rows.length && isPlainObject(rows[0].data) ? rows[0].data : {}
+    return Number(data.last_at) || 0
+  } catch (error) {
+    return 0
+  }
+}
+
+/**
+ * 写共享节流时间戳。
+ * 用 id 做主键 upsert：第一次没有行时写入，以后更新同一行；
+ * 并发场景两方同时写也只影响一次节流判定，不会产生重复处理（worker 本身有租约）。
+ */
+async function writePaperTickLastAt(at) {
+  try {
+    await rdb()
+      .from(tableOf('app_config'))
+      .upsert(
+        {
+          id: PAPER_TICK_THROTTLE_CONFIG_ID,
+          owner_id: '__mcp_system__',
+          data: { kind: 'paper.processing.tick', last_at: at },
+          created_at: nowIso(),
+          updated_at: nowIso()
+        },
+        { onConflict: 'id' }
+      )
+  } catch (error) {
+    /* 节流写失败不影响本次执行 */
+  }
+}
+
+/**
+ * 方案 A · 在线页面心跳推进队列（教师/管理员页面可见时每 45~60 秒调用一次）。
+ *
+ * 云应用发布通道不允许源码声明定时触发器（cloudbaserc.json 的 triggers 会被平台校验拒绝），
+ * 所以用「有人开着页面」来等价地补上「定时巡检」：只要教师/管理员有页面在前台，
+ * 队列就按接近每分钟的节奏自动往前跑；没人开页面时不会空耗资源。
+ *
+ * 流程：
+ * 1. 先数有没有待处理整卷（countPendingPaperQueue）；没有就直接返回，不碰 worker；
+ * 2. 读共享节流（app_config 一行）：20 秒内已被别的页面/心跳推进过，直接返回 throttled；
+ * 3. 有积压且未节流：写节流时间戳 → 调现有 kickStudentPaperQueue(≤12s)（内部已签名，复用同一套 worker + 租约）。
+ */
+async function handlePaperProcessingTick(payload) {
+  const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
+  const actor = auth.actor
+  const role = auth.role
+  const startedAt = Date.now()
+  const now = startedAt
+  // 1. 无积压直接返回
+  let pending = 0
+  try {
+    pending = typeof countPendingPaperQueue === 'function' ? await countPendingPaperQueue() : 0
+  } catch (error) {
+    pending = 0
+  }
+  if (!pending) {
+    return ok({
+      role: role,
+      pending: 0,
+      throttled: false,
+      started: false,
+      wait_ms: 0,
+      elapsed_ms: Date.now() - startedAt
+    })
+  }
+  // 2. 共享节流（20s 内只认真执行一次）
+  const lastAt = await readPaperTickLastAt()
+  if (lastAt && now - lastAt < PAPER_TICK_THROTTLE_MS) {
+    return ok({
+      role: role,
+      pending: pending,
+      throttled: true,
+      started: false,
+      last_at: lastAt,
+      wait_ms: 0,
+      elapsed_ms: Date.now() - startedAt
+    })
+  }
+  // 3. 写入节流时间戳后推进一段（不阻塞失败：失败如实返回）
+  await writePaperTickLastAt(now)
+  const waitMs = Math.min(Math.max(Number(payload && payload.wait_ms) || 12000, 5000), 20000)
+  let result = null
+  try {
+    result = await kickStudentPaperQueue(waitMs)
+  } catch (error) {
+    result = null
+  }
+  return ok({
+    role: role,
+    pending: pending,
+    throttled: false,
+    started: Boolean(result && result.ok !== false),
+    wait_ms: waitMs,
+    processed: result ? Number(result.processed) || 0 : 0,
+    failed: result ? Number(result.failed) || 0 : 0,
+    pending_after: result && result.pending !== undefined ? result.pending : null,
+    elapsed_ms: Date.now() - startedAt
+  })
+}
+
 /** 管理端/老师端：查看整卷后台处理失败列表（仅员工） */
 async function handlePaperProcessingIssues(payload) {
   const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
@@ -814,6 +926,7 @@ async function handlePaperProcessingQueueTick(payload) {
     handlePaperProcessingIssues,
     handlePaperProcessingRetry,
     collectPaperProcessingFailures,
+    handlePaperProcessingTick,
     handlePaperProcessingQueueTick
   }
 }

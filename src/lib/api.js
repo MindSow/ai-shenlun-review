@@ -564,6 +564,13 @@ export const getPaperProcessingIssues = () =>
 /** 管理端/老师端：重试某条整卷的后台处理（重置失败次数并推进一段） */
 export const retryPaperProcessingIssue = (submissionId) =>
   callRaw('paper.processing.retry', { submission_id: submissionId || '' }, { timeoutMs: 48000 })
+/**
+ * 管理端/老师端：在线页面心跳推进后台队列（方案 A）。
+ * 教师/管理员页面处于可见状态时每 45~60 秒调一次；服务端有 20 秒共享节流，无积压时直接返回。
+ * 不是业务数据接口，失败不影响页面；超时放宽到 45 秒（服务端最多推进 12 秒 + 网络）。
+ */
+export const tickPaperProcessingQueue = () =>
+  callRaw('paper.processing.tick', {}, { timeoutMs: 45000 })
 /** 管理端/老师端：整卷重新切分（作废旧切片，重新判方向/转正并识别题目与裁切；仅未开始批改时允许） */
 export const resplitPaperSubmission = (submissionId) =>
   callRaw('paper.processing.retry', { submission_id: submissionId || '', resplit: true }, { timeoutMs: 48000 })

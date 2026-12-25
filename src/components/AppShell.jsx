@@ -45,6 +45,7 @@ import {
   UserOutlined
 } from '@ant-design/icons'
 import { ROLE_LABEL, ROLES } from '../lib/constants.js'
+import { tickPaperProcessingQueue } from '../lib/api.js'
 import { login } from '../lib/ses.js'
 import {
   applyNavOrder,
@@ -121,6 +122,35 @@ export default function AppShell({
     setDraggingHash('')
     setDragOverHash('')
   }, [role, defaultHashes])
+
+  // 方案 A：在线页面心跳（仅教师/管理员、页面可见时运行）
+  // 云应用发布通道不允许源码声明定时触发器，用「有人开着页面」等价补上定时巡检：
+  // 每 50 秒调一次 paper.processing.tick，服务端 20 秒共享节流 + 无积压直接返回；
+  // 页面隐藏/关闭即停，不阻塞 UI，失败静默忽略（不弹错、不影响业务）。
+  const staffRole = role === ROLES.ADMIN || role === ROLES.TEACHER
+  useEffect(() => {
+    if (!staffRole || !signedIn || typeof window === 'undefined') return undefined
+    let alive = true
+    let timer = null
+    const beat = () => {
+      if (!alive || (typeof document !== 'undefined' && document.visibilityState !== 'visible')) return
+      tickPaperProcessingQueue().catch(() => {})
+    }
+    const schedule = () => {
+      if (timer) window.clearInterval(timer)
+      timer = window.setInterval(beat, 50000)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') beat()
+    }
+    schedule()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      alive = false
+      if (timer) window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [staffRole, signedIn])
 
   const orderedItems = useMemo(() => applyNavOrder(items, navOrder), [items, navOrder])
   const hasCustomOrder = useMemo(
