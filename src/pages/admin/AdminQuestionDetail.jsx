@@ -677,6 +677,7 @@ export default function AdminQuestionDetail({ route, me, onNavigate }) {
                   rowKey={(rule) => rule.code}
                   pagination={false}
                   scroll={{ x: 'max-content' }}
+                  locale={{ emptyText: '该采分点还没有规则（可在采分点库「修改」补充判据）' }}
                 />
               </>
             ) : (

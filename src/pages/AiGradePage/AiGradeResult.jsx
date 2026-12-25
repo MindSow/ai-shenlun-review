@@ -28,6 +28,7 @@ export default function AiGradeResult({ result, submissionId }) {
         scroll={{ x: 'max-content' }}
         rowKey="code"
         dataSource={result.score_lines}
+        locale={{ emptyText: '本次没有计分行（逐条规则未产生可计分结果）' }}
         columns={[
           {
             title: '编号',
@@ -100,6 +101,7 @@ export default function AiGradeResult({ result, submissionId }) {
         scroll={{ x: 'max-content' }}
         rowKey="code"
         dataSource={result.findings}
+        locale={{ emptyText: '本次没有取证行（模型未返回逐条取证）' }}
         columns={[
           {
             title: '编号',
