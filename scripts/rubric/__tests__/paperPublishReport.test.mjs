@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildPaperReports } from '../../../src/features/report/reportTemplate.js'
 import { hasReport, SUBMISSION_STATE } from '../../../src/lib/constants.js'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -22,7 +22,7 @@ const QUESTION_DETAIL = read('src/pages/admin/AdminQuestionDetail.jsx') + '\n' +
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
 const PAPER_REPORTS = read('src/components/PaperReports.jsx') + '\n' + read('src/features/report/paperReportsView.jsx')
 const STUDENT_REPORTS = read('src/pages/student/StudentReports.jsx')
-const TEACHER_REVIEW = read('src/pages/teacher/TeacherReview.jsx')
+const TEACHER_REVIEW = pageText('src/pages/teacher/TeacherReview.jsx')
 
 test('发题按试卷维度：后端 assignment.create 支持 paper_id 整套发布', () => {
   const start = API.indexOf('async function handlePaperAssignmentCreate')

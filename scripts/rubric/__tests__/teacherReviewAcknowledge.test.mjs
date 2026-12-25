@@ -13,6 +13,7 @@ import {
   ruleReasonTooltip
 } from '../../../src/features/review/teacherReview.js'
 import { REVIEW_ACTION } from '../../../src/lib/constants.js'
+import { pageText } from './_helpers/source.mjs'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(HERE, '..', '..', '..')
@@ -21,7 +22,7 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-const PAGE = read('src/pages/teacher/TeacherReview.jsx')
+const PAGE = pageText('src/pages/teacher/TeacherReview.jsx')
 const LIB = read('src/features/review/teacherReview.js')
 const STYLES = read('src/styles.css')
 

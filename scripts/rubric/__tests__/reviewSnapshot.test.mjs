@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 import {
   aiRulesFromSnapshot,
   normalizeReviewPages,
@@ -21,7 +21,7 @@ function read(rel) {
 
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/submission.js') + '\n' + read('functions/api/handlers/paper.js') + '\n' + tree('functions/api/handlers/paper')
 const SERVER = read('functions/student-api/kernel.js') + '\n' + read('functions/student-api/actions.js') + '\n' + tree('functions/student-api/actions') + '\n' + read('functions/student-api/server.js')
-const TEACHER_REVIEW = read('src/pages/teacher/TeacherReview.jsx')
+const TEACHER_REVIEW = pageText('src/pages/teacher/TeacherReview.jsx')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
 
 const AI_SNAPSHOT = {

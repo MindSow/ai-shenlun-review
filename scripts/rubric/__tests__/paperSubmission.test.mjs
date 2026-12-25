@@ -40,7 +40,7 @@ function read(rel) {
   return readFileSync(path.join(ROOT, rel), 'utf8')
 }
 
-import { bundle, tree, fnSource } from './_helpers/source.mjs'
+import {bundle, tree, fnSource, pageText } from './_helpers/source.mjs'
 const SERVER = bundle(['functions/student-api/kernel.js', 'functions/student-api/actions.js', 'functions/student-api/server.js']) + '\n' + tree('functions/student-api/actions')
 const API = bundle(['functions/api/index.js', 'functions/api/kernel.js', 'functions/api/handlers/report.js', 'functions/api/handlers/paper.js', 'functions/api/handlers/submission.js']) + '\n' + tree('functions/api/handlers/paper')
 const CLIENT = read('src/lib/api.js')
@@ -1208,7 +1208,7 @@ test('作答图片按页懒加载：接口不下发多页 base64，page.image �
   const apiSubmissionGet = nextFn(API, 'handleSubmissionGet')
   assert.match(apiSubmissionGet, /paperSubmissionLib\.isPaperSubmissionData\(data\) \|\| asString\(data\.paper_submission_id, ''\)\.trim\(\) !== ''/, '整卷父提交/切分子提交（Event）的 submission.get 不下发图片')
   assert.match(apiSubmissionGet, /const livePages = asArray\(pages\)\.filter\(function \(row\) \{\s*const d = isPlainObject\(row && row\.data\) \? row\.data : \{\}\s*return d\.is_deleted !== true/, 'submission.get 过滤软删除页，避免点不开的死图')
-  assert.match(read('src/pages/teacher/TeacherReview.jsx'), /loadPageImage\(pageId\)/, '审核工作台按页懒加载原图做批注叠加')
+  assert.match(pageText('src/pages/teacher/TeacherReview.jsx'), /loadPageImage\(pageId\)/, '审核工作台按页懒加载原图做批注叠加')
   assert.match(read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx'), /loadPageImage\(p\.page_id\)/, 'AI 初批页按页懒加载作答图片预览与 OCR')
 
   // 前端：page.image 封装 + 缓存懒加载 + 各消费组件接入

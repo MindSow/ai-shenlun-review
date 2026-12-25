@@ -250,7 +250,7 @@ test('长文本提示统一分条换行：错误条、清洗提示、老师审�
   assert.match(clean, /planNotes\.map\(\(n\) => '· ' \+ n\)\.join\('\\n'\)/, '未识别试卷套别时说明逐条换行')
   assert.match(clean, /setNotes\.map\(\(n\) => '· ' \+ n\)\.join\('\\n'\)/, '未归并出标准包时说明逐条换行')
 
-  const review = read('src/pages/teacher/TeacherReview.jsx')
+  const review = pageText('src/pages/teacher/TeacherReview.jsx')
   assert.match(review, /setFormError\(errors\.map\(\(item\) => '· ' \+ item\)\.join\('\\n'\)\)/, '老师终审校验错误逐条换行，不再用分号拼成一段')
 
   const rubrics = pageText('src/pages/admin/AdminRubrics.jsx')
@@ -439,7 +439,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   assert.match(reportPage, /AI 初批 vs 老师终审[\s\S]{0,80}<InfoTip title="候选池口径">/, '候选池口径收进卡片标题后')
   assert.match(reportPage, /扣分点对应的原文批注[\s\S]{0,80}<InfoTip title="批注层说明">/, '批注层说明收进卡片标题后')
 
-  const reviewPage = read('src/pages/teacher/TeacherReview.jsx')
+  const reviewPage = pageText('src/pages/teacher/TeacherReview.jsx')
   assert.match(reviewPage, /新增规则（\{newRules\.length\}）[\s\S]{0,80}<InfoTip title="新增规则说明">/, '新增规则说明收进标题后')
   assert.match(reviewPage, /<InfoTip title="保存流程"/, '保存流程说明收进提示图标')
 
