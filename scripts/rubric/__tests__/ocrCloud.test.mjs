@@ -25,7 +25,7 @@ const SETTINGS = read('src/pages/admin/AdminSettings.jsx') + '\n' + read('src/fe
 const PDF_OCR = read('src/features/imaging/pdfOcr.js')
 const ANSWER_OCR = read('src/features/imaging/answerOcr.js')
 const PAPER_SUBMIT = read('src/pages/student/StudentPaperSubmit.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+const GRADE_PAGE = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 const CLEAN_PANEL = pageText('src/pages/admin/AdminCleanPanel.jsx') + '\n' + read('src/features/paper/paperCleanView.js')
 
 const PNG_1PX = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAR0lEQVR4nO3PAQ0AIAzAsPs3DS5OMloF25zPzOuAbYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6wzXGa67T4NcrOV+4nwAAAAASUVORK5CYII='

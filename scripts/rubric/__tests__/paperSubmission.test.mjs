@@ -50,7 +50,7 @@ const TEACHER_PAPER = read('src/pages/teacher/TeacherPaperReview.jsx')
 const TEACHER_QUEUE = read('src/pages/teacher/TeacherQueue.jsx')
 const REPORT_VIEW = read('src/pages/ReportView.jsx')
 const PAPER_REPORTS = read('src/components/PaperReports.jsx') + '\n' + read('src/features/report/paperReportsView.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+const GRADE_PAGE = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 const VISION = read('functions/api/lib/ocr/vision.js')
 const APP = read('src/App.jsx')
 
@@ -672,7 +672,7 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(apiSubmission, /async function kickStudentPaperQueueFromList\(waitMs\)/, '列表接口提供后台队列触发')
   assert.match(apiSubmission, /action: 'paper\.processing\.queue'/, '列表触发 student-api 后台队列通道')
   assert.match(apiSubmission, /hasPendingPaper[\s\S]{0,220}kickStudentPaperQueueFromList\(8000\)/, '列表存在待处理整卷时推进后台队列一段')
-  const aiGrade = read('src/pages/AiGradePage.jsx')
+  const aiGrade = pageText('src/pages/AiGradePage.jsx')
   assert.match(aiGrade, /const paperBundlePending = Boolean\(/, '教师端识别整卷后台处理中状态')
   assert.match(aiGrade, /paperBundle\.data\.parent\.split_done !== true/, '未切分时持续轮询切片清单')
   assert.match(aiGrade, /getPaperSubmissionForTeacher\(paperRootId\)[\s\S]{0,300}schedule\(\)/, '轮询间隔后再次读取切片清单')
@@ -1196,7 +1196,7 @@ test('作答图片按页懒加载：接口不下发多页 base64，page.image �
   const studentSubGet = nextFn(SERVER, 'actionSubmissionGet')
   assert.match(studentSubGet, /return d\.is_deleted !== true/, '学员 submission.get 同样过滤软删除页')
   // AI 初批页选中整卷汇总记录：按题输出切片清单（含裁切区域）而不是混在一起的父提交原图
-  const gradeSrc = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+  const gradeSrc = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
   assert.match(gradeSrc, /function SlicePageThumb\(\{ page, label \}\)/, '提供整卷切片缩略图组件（按题裁切展示）')
   assert.match(gradeSrc, /function displaySubmissionItems\(items\)/, '整卷父提交与切片合并按 1 份展示')
   assert.match(gradeSrc, /getPaperSubmissionForTeacher\(paperRootId\)/, '读取整卷按题切片清单')
@@ -1209,7 +1209,7 @@ test('作答图片按页懒加载：接口不下发多页 base64，page.image �
   assert.match(apiSubmissionGet, /paperSubmissionLib\.isPaperSubmissionData\(data\) \|\| asString\(data\.paper_submission_id, ''\)\.trim\(\) !== ''/, '整卷父提交/切分子提交（Event）的 submission.get 不下发图片')
   assert.match(apiSubmissionGet, /const livePages = asArray\(pages\)\.filter\(function \(row\) \{\s*const d = isPlainObject\(row && row\.data\) \? row\.data : \{\}\s*return d\.is_deleted !== true/, 'submission.get 过滤软删除页，避免点不开的死图')
   assert.match(pageText('src/pages/teacher/TeacherReview.jsx'), /loadPageImage\(pageId\)/, '审核工作台按页懒加载原图做批注叠加')
-  assert.match(read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx'), /loadPageImage\(p\.page_id\)/, 'AI 初批页按页懒加载作答图片预览与 OCR')
+  assert.match(pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx'), /loadPageImage\(p\.page_id\)/, 'AI 初批页按页懒加载作答图片预览与 OCR')
 
   // 前端：page.image 封装 + 缓存懒加载 + 各消费组件接入
   assert.match(CLIENT, /export const getPageImage = \(pageId\) =>/, '前端封装单页图片接口')
@@ -1235,7 +1235,7 @@ test('整卷提交在列表/下拉中按 1 份计：软删除旧草稿不出现�
   const listFn = fnSource('handleSubmissionList', ['functions/api/handlers'])
   assert.match(listFn, /let filtered = rows\.filter\(function \(row\) \{[\s\S]{0,160}data\.is_deleted !== true/, '提交列表排除软删除记录')
   // AI 初批下拉：整卷父提交与逐题切片合并成 1 项；不再把切片当多份提交
-  const gradePage = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+  const gradePage = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
   assert.match(gradePage, /function displaySubmissionItems\(items\)/, '提供提交展示合并函数')
   const displayFn = gradePage.slice(gradePage.indexOf('function displaySubmissionItems'), gradePage.indexOf('/** 该提交冻结的采分点版本键'))
   assert.match(displayFn, /if \(!item\.is_paper_submission && String\(item\.paper_submission_id \|\| ''\)\.trim\(\)\) return/, '整卷切分子提交不在下拉中单列')
@@ -1582,7 +1582,7 @@ test('切片顺序：同一题跨页按整卷页号（非上传序号）升序�
   const teacher = read('src/pages/teacher/TeacherPaperReview.jsx')
   assert.match(teacher, /\.sort\(compareAnswerPages\)/, '整卷批阅用统一阅读顺序比较器展示切片')
   assert.match(teacher, /import \{[^}]*compareAnswerPages[^}]*\} from '\.\.\/\.\.\/features\/submission\/paperSubmissionView\.js'/, '整卷批阅引入统一比较器')
-  const aiGrade = read('src/pages/AiGradePage.jsx')
+  const aiGrade = pageText('src/pages/AiGradePage.jsx')
   assert.match(aiGrade, /\.sort\(compareAnswerPages\)/, 'AI 初批切片清单用统一阅读顺序比较器')
   const viewSrc = read('src/features/submission/paperSubmissionView.js')
   assert.match(viewSrc, /export function compareAnswerPages\(a, b\)/, '导出统一作答页阅读顺序比较器')
@@ -1798,7 +1798,7 @@ test('AI 初批提交不再被挤出：列表先取全量再过滤排序截断�
   assert.match(listFn, /if \(filtered\.length > limit\) filtered = filtered\.slice\(0, limit\)/, '过滤完成后再按 limit 截断')
   assert.match(listFn, /if \(filtered\.length > limit\) filtered = filtered\.slice\(0, limit\)/, '过滤完成后再按 limit 截断')
   assert.match(api, /function createSubmissionHandlers\(deps\)[\s\S]{0,1200}queryAll,/, '提交 handler 工厂解构注入 queryAll')
-  const gradePage = read('src/pages/AiGradePage.jsx')
+  const gradePage = pageText('src/pages/AiGradePage.jsx')
   assert.match(gradePage, /listSubmissions\(\{ scope: 'all', limit: 200 \}\)/, 'AI 初批页拉取上限提高到 200，避免近期整卷切片/测试记录挤出学员提交')
 })
 

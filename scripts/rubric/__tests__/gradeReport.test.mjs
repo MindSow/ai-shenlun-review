@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
+import { pageText } from './_helpers/source.mjs'
 
 const require = createRequire(import.meta.url)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -18,7 +19,7 @@ const reportLib = require(path.join(ROOT, 'functions', 'api', 'lib', 'shared', '
 const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.js') + '\n' + read('functions/api/handlers/report.js')
 const CLIENT = read('src/lib/api.js')
 const PANEL = read('src/components/GradeReportPanel.jsx') + '\n' + read('src/features/report/gradeReportView.js')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+const GRADE_PAGE = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 
 function makeBase() {
   return {

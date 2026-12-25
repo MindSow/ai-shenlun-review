@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { tree } from './_helpers/source.mjs'
+import {tree, pageText } from './_helpers/source.mjs'
 import {
   ANSWER_IMAGE_CODES,
   ANSWER_IMAGE_MAX_SIDE,
@@ -24,7 +24,7 @@ const API = read('functions/api/index.js') + '\n' + read('functions/api/kernel.j
 const CLIENT = read('src/lib/api.js')
 const ASSIGNMENTS = read('src/pages/student/StudentAssignments.jsx')
 const PAPER_SUBMIT = read('src/pages/student/StudentPaperSubmit.jsx')
-const GRADE_PAGE = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+const GRADE_PAGE = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
 
 /* ========================================================================== */
 /* 学员拍照上传 → 作答图片落库 → AI 初批按图片识别批改                          */

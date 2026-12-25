@@ -423,7 +423,7 @@ test('Ant Design 接入：Provider、主题、壳层与弹层反馈桥接完整'
   assert.match(taxonomyPage, /三、采分点分组映射（rubric\.rules\[\]\.group → 维度）[\s\S]{0,140}<InfoTip title="分组映射">/, '分组映射说明收进标题后')
   assert.match(taxonomyPage, /五、文章写作档位（tiered）与要素\/范围标签[\s\S]{0,120}<InfoTip title="文章写作档位">/, '文章写作档位说明收进标题后')
 
-  const aiGradePage = read('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
+  const aiGradePage = pageText('src/pages/AiGradePage.jsx') + '\n' + read('src/features/grading/gradingPresentation.jsx')
   assert.doesNotMatch(aiGradePage, /铁律：模型不产出任何分数/, '铁律说明不再占内容区')
   assert.match(app, /title: 'AI 初批', tipTitle: 'AI 初批口径', tip: '铁律：模型不产出任何分数/, '铁律说明进入路由提示')
   assert.match(aiGradePage, /2\. 作答文本[\s\S]{0,80}<InfoTip title="作答文本说明">/, '作答文本说明收进卡片标题后')
