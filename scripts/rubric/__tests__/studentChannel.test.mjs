@@ -141,14 +141,29 @@ test('学员函数未部署时给出可诊断错误，不伪装成业务失败',
 /* HTTP 函数：安全边界                                                          */
 /* ========================================================================== */
 
-test('HTTP 函数除登录外每个 action 都要求学员 token', () => {
-  // 路由表里只有 student.login 标 anonymous: true
+test('HTTP 函数匿名白名单显式列明：student.login + 内部签名处理通道 + 外部调度通道', () => {
+  // 路由表全表扫描（不再只截前 900 字符）：只有下列 4 个 action 允许 anonymous: true，
+  // 且每个都必须在 handler 内自带鉴权（学员 token / HMAC 签名 / 调度 token），
+  // 新增匿名动作必须同时登记到这里，防止以后悄悄放开无鉴权入口。
   const i = SERVER.indexOf('const ACTIONS = {')
-  const body = SERVER.slice(i, i + 900)
-  const anonCount = (body.match(/anonymous:\s*true/g) || []).length
-  assert.equal(anonCount, 1, '只允许 student.login 匿名，实际 ' + anonCount + ' 个')
-
-  assert.match(body, /'student\.login':\s*\{\s*handler:\s*actionLogin,\s*anonymous:\s*true\s*\}/)
+  const block = SERVER.slice(i, SERVER.indexOf('\n}', i))
+  const anonActions = [...block.matchAll(/'([^']+)':\s*\{\s*handler:\s*[A-Za-z0-9_$]+,\s*anonymous:\s*true\s*\}/g)]
+    .map((m) => m[1])
+    .sort()
+  assert.deepEqual(
+    anonActions,
+    ['paper.processing.cron', 'paper.processing.kick', 'paper.processing.queue', 'student.login'],
+    '匿名 action 白名单外的 action 不得标 anonymous: true，实际：' + anonActions.join(',')
+  )
+  assert.match(block, /'student\.login':\s*\{\s*handler:\s*actionLogin,\s*anonymous:\s*true\s*\}/)
+  // 内部处理通道：HMAC 签名校验（handler 内 verify）
+  const internal = read('functions/student-api/actions/paper/internal.js')
+  assert.match(internal, /paperInternalVerify\('queue', ts, sig\)/, 'processing.queue 在 handler 内校验 HMAC 签名')
+  assert.match(internal, /paperInternalVerify\(parentId, ts, sig\)/, 'processing.kick 在 handler 内校验 HMAC 签名')
+  // 外部调度通道：调度 token 哈希比对（handler 内 verify，不走学员 token）
+  assert.match(internal, /async function actionPaperProcessingCron\(payload\)/, 'processing.cron 有独立 handler')
+  assert.match(internal, /await verifyPaperCronToken\(data\)/, 'processing.cron 在 handler 内校验调度 token')
+  assert.match(internal, /timingSafeStringEqual\(/, '调度 token 用常量时间比较')
 })
 
 test('非登录 action 一律调用 requireStudent 校验身份', () => {

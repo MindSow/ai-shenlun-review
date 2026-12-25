@@ -686,6 +686,12 @@ export const testModelConfig = (serviceId, modelId) =>
     { service_id: serviceId || '', model_id: modelId || '' },
     { timeoutMs: 40000 }
   )
+/** 方案 B：外部定时批处理调度凭证状态（仅管理员；只返回摘要，无明文无哈希） */
+export const getProcessingToken = () => callRaw('config.processing.token.get')
+/** 生成 / 轮换调度凭证（仅管理员；明文只返回一次，旧凭证立即失效） */
+export const rotateProcessingToken = () => callRaw('config.processing.token.rotate')
+/** 停用调度凭证（仅管理员；external cron 立即被拒绝） */
+export const disableProcessingToken = () => callRaw('config.processing.token.disable')
 
 /* ------------------------------------------------------------------ */
 /* 学员身份（自建，不使用平台员工身份）                                 */

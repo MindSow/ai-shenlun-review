@@ -1,5 +1,6 @@
 'use strict'
 
+
 /**
  * 模型/配置/OCR handler 组（薄 handler，自 functions/api/index.js 抽出）：
  * 模型注册表读写与管理员接口（config.model.*）、运行时解析、连通性测试、文本调用底座、
@@ -35,6 +36,149 @@ function createModelHandlers(deps) {
     tableOf,
     writeAudit
   } = deps || {}
+
+/* --------------------------- 方案 B：外部定时批处理调度凭证（专用 token） --------------------------- */
+
+/** app_config 单行 id：调度凭证（与 model_registry_config 等同表不同行） */
+const PROCESSING_TOKEN_CONFIG_ID = 'paper.processing.token'
+const PROCESSING_TOKEN_KIND = 'paper.processing.token'
+
+/** 哈希：HMAC-SHA256(OPEN_SES_APP_SECRET, 'paper-cron|' + token)；secret 缺失时退回 sha256 */
+function hashProcessingToken(token) {
+  const crypto = require('node:crypto')
+  const raw = String(token || '')
+  const secret = String(process.env.OPEN_SES_APP_SECRET || '').trim()
+  if (secret) return 'hmac:' + crypto.createHmac('sha256', secret).update('paper-cron|' + raw).digest('hex')
+  return 'sha256:' + crypto.createHash('sha256').update(raw).digest('hex')
+}
+
+/** 生成 32 字节高熵 token（base64url，无需转义） */
+function generateProcessingToken() {
+  const crypto = require('node:crypto')
+  return crypto.randomBytes(32).toString('base64url')
+}
+
+async function readProcessingTokenRow() {
+  const rows = await query('app_config', function (q) {
+    return q.eq('id', PROCESSING_TOKEN_CONFIG_ID).limit(1)
+  })
+  if (!rows.length) return null
+  const row = rows[0]
+  const data = isPlainObject(row && row.data) ? row.data : {}
+  return {
+    id: row.id,
+    data: data,
+    status: asString(data.status, '') || (data.token_hash ? 'active' : ''),
+    token_hash: asString(data.token_hash, ''),
+    created_at: asString(data.created_at, ''),
+    rotated_at: asString(data.rotated_at, ''),
+    disabled_at: asString(data.disabled_at, ''),
+    updated_by: asString(data.updated_by, '')
+  }
+}
+
+async function writeProcessingTokenRow(data) {
+  const at = nowIso()
+  const result = await rdb()
+    .from(tableOf('app_config'))
+    .upsert(
+      {
+        id: PROCESSING_TOKEN_CONFIG_ID,
+        owner_id: '__mcp_system__',
+        data: data,
+        created_at: at,
+        updated_at: at
+      },
+      { onConflict: 'id' }
+    )
+    .select()
+  if (result && result.error) {
+    throw new AppError('CONFIG_WRITE_FAILED', '调度凭证保存失败', {
+      reason: String(result.error.message || result.error)
+    })
+  }
+}
+
+function processingTokenSummary(row) {
+  if (!row || !row.token_hash) return { enabled: false, status: 'none' }
+  return {
+    enabled: row.status === 'active',
+    status: row.status || 'active',
+    created_at: row.created_at,
+    rotated_at: row.rotated_at,
+    disabled_at: row.disabled_at,
+    updated_by: row.updated_by
+  }
+}
+
+/** 读取当前调度凭证状态（仅管理员；只返回摘要，无明文无哈希） */
+async function handleConfigProcessingTokenGet() {
+  const actor = await requireAdmin()
+  const row = await readProcessingTokenRow()
+  return ok(
+    Object.assign(processingTokenSummary(row), {
+      requested_by: actor.uid,
+      note:
+        '外部定时器 POST /mcp，请求头 Authorization: Bearer <token>，body {"action":"paper.processing.cron","payload":{"wait_ms":25000}}；建议每 60 秒一次。'
+    })
+  )
+}
+
+/** 生成 / 轮换调度凭证（仅管理员）：明文只返回一次，旧凭证立即失效 */
+async function handleConfigProcessingTokenRotate() {
+  const actor = await requireAdmin()
+  const previous = await readProcessingTokenRow()
+  const token = generateProcessingToken()
+  const tokenHash = hashProcessingToken(token)
+  const at = nowIso()
+  const data = {
+    kind: PROCESSING_TOKEN_KIND,
+    token_hash: tokenHash,
+    status: 'active',
+    created_at: (previous && previous.created_at) || at,
+    rotated_at: at,
+    disabled_at: '',
+    updated_by: actor.uid
+  }
+  await writeProcessingTokenRow(data)
+  await writeAudit(actor, 'config.processing.token.rotate', {
+    rotated: Boolean(previous && previous.token_hash),
+    previous_status: previous ? previous.status || 'none' : 'none'
+  })
+  return ok(
+    Object.assign(processingTokenSummary({ status: 'active', token_hash: tokenHash, created_at: data.created_at, rotated_at: at, disabled_at: '', updated_by: actor.uid }), {
+      token: token,
+      rotated: Boolean(previous && previous.token_hash),
+      warning: '明文只显示这一次；请立即复制到外部定时器的环境变量，离开本页后无法再次查看。'
+    })
+  )
+}
+
+/** 停用调度凭证（仅管理员）：标记 disabled，paper.processing.cron 立即拒绝 */
+async function handleConfigProcessingTokenDisable() {
+  const actor = await requireAdmin()
+  const previous = await readProcessingTokenRow()
+  if (!previous || !previous.token_hash) {
+    return ok(Object.assign(processingTokenSummary(null), { note: '尚未生成调度凭证，无需停用。' }))
+  }
+  const at = nowIso()
+  const data = {
+    kind: PROCESSING_TOKEN_KIND,
+    token_hash: previous.token_hash,
+    status: 'disabled',
+    created_at: previous.created_at,
+    rotated_at: previous.rotated_at,
+    disabled_at: at,
+    updated_by: actor.uid
+  }
+  await writeProcessingTokenRow(data)
+  await writeAudit(actor, 'config.processing.token.disable', {})
+  return ok(
+    Object.assign(processingTokenSummary({ status: 'disabled', token_hash: previous.token_hash, created_at: previous.created_at, rotated_at: previous.rotated_at, disabled_at: at, updated_by: actor.uid }), {
+      note: '调度凭证已停用；外部定时器再带旧 token 调用会被拒绝（FORBIDDEN）。'
+    })
+  )
+}
 
 async function readConfigRow(configId) {
   const rows = await query('app_config', function (q) {
@@ -705,7 +849,10 @@ async function handleOcrRecognize(payload) {
     handleConfigModelRemove,
     handleConfigModelBind,
     handleConfigModelTest,
-    handleOcrRecognize
+    handleOcrRecognize,
+    handleConfigProcessingTokenGet,
+    handleConfigProcessingTokenRotate,
+    handleConfigProcessingTokenDisable
   }
 }
 

@@ -21,7 +21,10 @@ import {
   refreshModelConfig,
   removeModelConfig,
   saveModelConfig,
-  testModelConfig
+  testModelConfig,
+  getProcessingToken,
+  rotateProcessingToken,
+  disableProcessingToken
 } from '../../lib/api.js'
 
 const { Option, OptGroup } = Select
@@ -284,6 +287,49 @@ export default function AdminSettings({ route, me, onNavigate }) {
     },
     [registry.data, bindingDraft, ocrMode, bindingSave.busy, applyRemoteState]
   )
+
+  // 方案 B：外部定时批处理调度凭证（token 只显示一次）
+  const [procToken, setProcToken] = useState({ loading: false, error: null, data: null })
+  const [tokenAction, setTokenAction] = useState({ busy: false, error: null, token: '', result: null })
+
+  const loadProcessingToken = useCallback(async () => {
+    if (!signedIn || !isAdmin) return
+    setProcToken((prev) => Object.assign({}, prev, { loading: true, error: null }))
+    try {
+      const data = await getProcessingToken()
+      setProcToken({ loading: false, error: null, data: data || null })
+    } catch (error) {
+      setProcToken({ loading: false, error: error, data: null })
+    }
+  }, [signedIn, isAdmin])
+
+  useEffect(() => {
+    loadProcessingToken()
+  }, [loadProcessingToken])
+
+  const handleRotateToken = useCallback(async () => {
+    if (tokenAction.busy) return
+    setTokenAction({ busy: true, error: null, token: '', result: null })
+    try {
+      const result = await rotateProcessingToken()
+      setTokenAction({ busy: false, error: null, token: (result && result.token) || '', result: result || null })
+      setProcToken({ loading: false, error: null, data: result || null })
+    } catch (error) {
+      setTokenAction({ busy: false, error: error, token: '', result: null })
+    }
+  }, [tokenAction.busy])
+
+  const handleDisableToken = useCallback(async () => {
+    if (tokenAction.busy) return
+    setTokenAction({ busy: true, error: null, token: '', result: null })
+    try {
+      const result = await disableProcessingToken()
+      setTokenAction({ busy: false, error: null, token: '', result: result || null })
+      setProcToken({ loading: false, error: null, data: result || null })
+    } catch (error) {
+      setTokenAction({ busy: false, error: error, token: '', result: null })
+    }
+  }, [tokenAction.busy])
 
   if (!signedIn) {
     return <LoginRequired me={me} title="登录后查看应用设置" />
@@ -999,6 +1045,89 @@ export default function AdminSettings({ route, me, onNavigate }) {
             style={{ marginTop: 10 }}
             message={<strong>应用绑定已保存</strong>}
             description={<Typography.Text type="secondary">{bindingSave.result.note}</Typography.Text>}
+          />
+        ) : null}
+      </Card>
+
+      <Card
+        title="外部定时批处理（方案 B）"
+        style={{ marginBottom: 16 }}
+        extra={
+          <Button onClick={loadProcessingToken} loading={procToken.loading}>
+            刷新
+          </Button>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="说明"
+          description={
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              云应用发布通道不允许在源码里声明定时触发器。当前队列靠「教师/管理员页面可见时的心跳」自动推进（方案 A）；
+              需要夜里无人值守时，用这里的调度凭证让外部定时器每分钟 POST 一次 <code>/mcp</code> 的{' '}
+              <code>paper.processing.cron</code>。token 明文只在生成时显示一次，服务端只存哈希；轮换后旧 token 立即失效。
+            </Typography.Paragraph>
+          }
+        />
+        {procToken.error ? (
+          <ErrorBanner error={procToken.error} title="调度凭证读取失败" onRetry={loadProcessingToken} />
+        ) : null}
+        {procToken.loading && !procToken.data ? <LoadingBlock message="正在读取调度凭证状态…" /> : null}
+        {procToken.data ? (
+          <Space wrap style={{ marginBottom: 10 }}>
+            <Tag color={procToken.data.enabled ? 'green' : 'default'}>
+              {procToken.data.enabled ? '已启用' : procToken.data.status === 'disabled' ? '已停用' : '未生成'}
+            </Tag>
+            {procToken.data.rotated_at ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                轮换于 {formatTime(procToken.data.rotated_at)}
+              </Typography.Text>
+            ) : null}
+            {procToken.data.created_at ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                创建于 {formatTime(procToken.data.created_at)}
+              </Typography.Text>
+            ) : null}
+          </Space>
+        ) : null}
+        <Space wrap>
+          <Button type="primary" onClick={handleRotateToken} loading={tokenAction.busy} disabled={tokenAction.busy}>
+            {tokenAction.busy ? '正在生成…' : procToken.data && procToken.data.enabled ? '轮换 token（旧 token 立即失效）' : '生成 token'}
+          </Button>
+          <Button danger onClick={handleDisableToken} loading={tokenAction.busy} disabled={tokenAction.busy || !(procToken.data && procToken.data.enabled)}>
+            停用
+          </Button>
+        </Space>
+        {tokenAction.error ? (
+          <ErrorBanner error={tokenAction.error} title="调度凭证操作失败" />
+        ) : null}
+        {tokenAction.token ? (
+          <Alert
+            type="success"
+            showIcon
+            style={{ marginTop: 12 }}
+            message={<strong>调度凭证已生成（明文只显示这一次）</strong>}
+            description={
+              <div>
+                <Typography.Paragraph copyable style={{ marginBottom: 6, wordBreak: 'break-all' }}>
+                  <span className="mono">{tokenAction.token}</span>
+                </Typography.Paragraph>
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>
+                  外部定时器：POST <code>https://&lt;域&gt;/mcp</code>，请求头 <code>Authorization: Bearer &lt;token&gt;</code>，
+                  body <code>{'{"action":"paper.processing.cron","payload":{"wait_ms":25000}}'}</code>；建议每 60 秒一次。token 请放在外部定时器的环境变量里，不要写进仓库或前端。
+                </Typography.Paragraph>
+              </div>
+            }
+          />
+        ) : null}
+        {tokenAction.result && !tokenAction.token ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginTop: 12 }}
+            message={tokenAction.result.note || (tokenAction.result.enabled ? '调度凭证已启用' : '调度凭证已停用')}
           />
         ) : null}
       </Card>

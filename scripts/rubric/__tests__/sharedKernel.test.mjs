@@ -215,7 +215,7 @@ test('后端装配：8 组 handler 按依赖顺序注入、模块依赖完整，
     // 允许的 require：函数内懒加载的重型 OCR 库（../lib/ocr）+ 同组子文件（./<group>/...）；
     // 子文件只允许 require 同组子文件（./x/*），不得 require 别的组、kernel 或 shared
     const reqs = [...mod.matchAll(/require\('([^']+)'\)/g)].map(function (m) { return m[1] })
-    const allowedReq = (r) => r.startsWith('../lib/ocr') || r.startsWith('./' + group + '/')
+    const allowedReq = (r) => r.startsWith('../lib/ocr') || r.startsWith('./' + group + '/') || r.startsWith('node:crypto')
     assert.deepEqual(reqs.filter((r) => !allowedReq(r)), [], file + ' handler 组不得直接 require（仅允许懒加载 OCR 库 + 同组子文件）')
     if (!exists('functions/api/handlers/' + group)) continue
     for (const sub of walk('functions/api/handlers/' + group)) {

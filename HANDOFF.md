@@ -323,7 +323,7 @@ assignments（question_id + class_id + 版本快照）
 | **作答图片识别准确率有限** | 学员作业页可拍照/选图上传作答图片（0.1.104，存 `submission_pages.image_data`）；识别为本机 tesseract.js chi_sim OCR 生成可改草稿（印刷体/工整手写较稳，潦草手写误差大），原图保留可对照；**未接多模态视觉模型** | 手写批改准确率要求高时，接云端多模态视觉模型或更高精度手写 OCR；铁律不变 |
 | **小程序未验证** | 微信 web-view 能否带登录态存在不确定性；业务域名校验文件能否放域名根目录也未确认 | 先验收 H5，再评估小程序 |
 | **deduct 策略未实现** | 只有 assign | 按任务书冻结决策，不实现 |
-| **后端入口已达标（api + student-api）** | `functions/api/index.js` **174 行**、`functions/student-api/server.js` **186 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
+| **后端入口已达标（api + student-api）** | `functions/api/index.js` **177 行**、`functions/student-api/server.js` **188 行**（均 ≤300）；基础设施在 `functions/api/kernel.js`、`functions/student-api/kernel.js`，业务在 `handlers/*.js` 与 `student-api/actions.js` | 保持入口只装配路由与外壳，继续前端 features 展示组件整理与文档收尾 |
 
 ---
 
@@ -387,6 +387,7 @@ assignments（question_id + class_id + 版本快照）
 | 52 | 云应用源码准备失败：`RESERVED_PATH`「`scripts/runtime-files.mjs`: 源码包含私密或宿主文件」 | 与坑 10 同源：文件名命中平台保留词 `runtime` 被黑名单扫描拦下；该文件只是本地打包工具，不含密钥 | 改名 `scripts/pkg-files.mjs` 并同步 `scripts/sync-git.mjs`、`scripts/check-shape.mjs` 的 import；新增开发脚本避免用 `runtime` 命名 |
 | 53 | 部署后页面标题显示 v0.1.217、平台部署记录却显示 0.1.226 | 发 tag 时 `package.json` 仍停在 0.1.216；平台按「向上递增」分配部署版本号 | 发 tag 前同步 `package.json` version 与 `AppShell.jsx` 标题版本，与 tag 对齐；平台版本号以部署记录为准（两者跑同一份源码） |
 | 54 | 定时触发器被平台禁用后，队列无人访问就停着不动 | 云应用发布通道不允许源码声明 `triggers`（坑 51）；队列设计上依赖「有人提交/有人打开列表/点重试」触发 | 方案 A：`paper.processing.tick`（员工通道）现数积压 → 无积压直接返回 → `app_config` 一行 20s 共享节流 → 复用 `kickStudentPaperQueue(12s)`；`AppShell` 在教师/管理员页面**可见**时每 50 秒调一次心跳，隐藏/关闭即停。定时巡检仍不可用，需真无人值守时走方案 B（外部定时器 + 受保护入口，待平台确认能力） |
+| 55 | 方案 B 外部定时器拿不到 `OPEN_SES_APP_SECRET`，无法对 `paper.processing.queue` 签名 | 平台托管密钥只在云函数进程内（坑 51 的约束延续）；外部定时器不在云应用内，无员工身份、也没有该密钥 | 新增专用调度通道：`paper.processing.cron`（student-api 匿名入口，handler 内校验调度 token 哈希：`HMAC-SHA256(OPEN_SES_APP_SECRET, 'paper-cron|'+token)`，常量时间比较，disabled 即拒）；管理端「应用设置」卡片生成/轮换/停用 token（`app_config.paper.processing.token` 只存哈希、明文只显示一次、写审计）；外部定时器 `Authorization: Bearer <token>` POST `/mcp` 即可（2026-12-26） |
 
 ---
 
@@ -464,7 +465,7 @@ node --test scripts/rubric/__tests__/*.test.mjs
 | `src/lib/constants.js` | **唯一枚举源**（状态机、角色、归因分类等） |
 | `src/App.jsx` | hash 路由表 + 身份加载 + 学员区/公开路由分支 |
 | `src/components/AppShell.jsx` | 员工端外壳与导航（学员端不用它） |
-| `functions/api/index.js` | Event 云函数入口：路由表 + 外壳（173 行，≤300 达标；handler 与基础设施已迁出；含定时触发器队列推进分支） |
+| `functions/api/index.js` | Event 云函数入口：路由表 + 外壳（177 行，≤300 达标；handler 与基础设施已迁出；含定时触发器队列推进分支） |
 | `functions/api/handlers/admin.js` | 后台/身份 handler 组（班级/学员/用户/统计/健康检查/状态迁移/单题提交，依赖注入） |
 | `functions/api/handlers/model.js` | 模型/配置/OCR handler 组（注册表读写、`config.model.*`、运行时解析、连通性测试、`ocr.recognize`，依赖注入） |
 | `functions/api/handlers/report.js` | 报告 handler 组（`report.paper.get` 整卷数据包、`report.grade.generate`、`report.ai.*`，依赖注入） |
