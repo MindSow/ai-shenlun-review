@@ -89,6 +89,9 @@ Linux/macOS 上没有这个问题。
   .txt .svg .yaml .yml .jpg .jpeg .png .webp .woff2`
 - **`.py` / `.sh` 严禁**（`scf_bootstrap` 除外），辅助脚本必须用 Node `.mjs`
 - 云函数 `package.json` 禁止 `file:` / `link:` / `workspace:` 本地依赖
+- **云应用发布通道不允许源码声明定时触发器**：`cloudbaserc.json` 出现 `triggers` 会被平台校验拒（`CLOUDBASE_OFFICIAL_MANIFEST_INVALID`）；入口仍保留 Timer 事件兼容，定时触发只能走平台侧配置能力
+- **文件名/目录名不要含 `runtime`**（保留词，命中 `RESERVED_PATH`「源码包含私密或宿主文件」）；工具脚本用中性命名（如 `scripts/pkg-files.mjs`）
+- 平台自动分配部署版本号：源码 `package.json` 版本（如 0.1.217）与部署记录版本（如 0.1.226）可能不同，页面标题显示的是源码版本
 
 ---
 
@@ -380,6 +383,9 @@ assignments（question_id + class_id + 版本快照）
 | 48 | 源码包持续增长、前端存在不再使用的组件与生成物 | v0.1.194 学员端改为整卷提交后，逐题上传组件 `StudentAnswerBox`/`StudentPaperSlice` 与 `ScorePanel` 已不被页面引用但仍在包里；`sync-shared` 无条件给两端复制全部契约/未用内核、前端生成无人引用的 actions/errorCodes/chat；根 package.json 仍挂云函数专用 tesseract 依赖 | 删除 4 个死文件与专用测试；`sync-shared` 按 `RUNTIME_SKIP` / `CONTRACT_FILES_FOR` / 前端白名单只复制运行时真正用到的文件；根依赖去掉 tesseract 三件；包体 242→226 文件、3.19MB→3.02MB（v0.1.215） |
 | 49 | 管理员打开页面也要下载学员/老师全部页面代码，首包过大 | `App.jsx` 静态 import 全部 20 个页面，Vite 打包为单个 2.66 MB 主包；下单页/老师页/管理端页功能互斥但被打进同一 chunk | 页面全部改 `React.lazy` 路由懒加载 + `Suspense`/错误边界 + 旧分包刷新兜底；主包 2.66MB→1.67MB（gzip 814→481 kB），57 个按页面分包（v0.1.216） |
 | 50 | 本地 `pnpm test` 全绿，推 tag 后 GitHub Actions 在 Run tests 失败 | v0.1.215 删除根 `package.json` 的 tesseract 依赖后，测试仍通过是因为本机旧 `node_modules` 里残留着 tesseract 包；CI 干净安装后 `ocrCloud` 测试找不到 `@tesseract.js-data/chi_sim`（`functions/api/lib/ocr/tesseract.js` 从根 node_modules 解析） | 把 tesseract 三件（`tesseract.js`、`tesseract.js-core`、`@tesseract.js-data/chi_sim`）作为测试专用依赖放回根 `devDependencies` 并重生成 lock；用清空 node_modules 的冻结安装 + Node 20.19.0 验证 491/491 通过（v0.1.216） |
+| 51 | 云应用部署失败：`CLOUDBASE_OFFICIAL_MANIFEST_INVALID`「cloudbaserc.json 包含平台不支持的字段 triggers」 | 云应用托管发布通道对 `cloudbaserc.json` 字段做白名单校验，不允许源码声明云函数定时触发器（CloudBase 本身有能力，但这条通道不放行）；平台在流水线阶段才报，本地构建与测试不报 | 从 `cloudbaserc.json` 删除 `api.triggers`（函数基本声明保留）；入口仍识别 `evt.Type === 'Timer'` 并走 `handlePaperProcessingQueueTick`；测试改为「不声明 triggers + 入口保留 Timer 兼容」；需要定时巡检只能走平台侧支持的触发方式（v0.1.217 / 部署 0.1.226） |
+| 52 | 云应用源码准备失败：`RESERVED_PATH`「`scripts/runtime-files.mjs`: 源码包含私密或宿主文件」 | 与坑 10 同源：文件名命中平台保留词 `runtime` 被黑名单扫描拦下；该文件只是本地打包工具，不含密钥 | 改名 `scripts/pkg-files.mjs` 并同步 `scripts/sync-git.mjs`、`scripts/check-shape.mjs` 的 import；新增开发脚本避免用 `runtime` 命名 |
+| 53 | 部署后页面标题显示 v0.1.217、平台部署记录却显示 0.1.226 | 发 tag 时 `package.json` 仍停在 0.1.216；平台按「向上递增」分配部署版本号 | 发 tag 前同步 `package.json` version 与 `AppShell.jsx` 标题版本，与 tag 对齐；平台版本号以部署记录为准（两者跑同一份源码） |
 
 ---
 
