@@ -9,7 +9,7 @@
  * 若模型报的 quote 在原文找不到，后端会自动降级 uncertain 并在 downgrade_reason 里说明。
  */
 import { useCallback, useEffect, useState } from 'react'
-import { Alert, Button, Card, Input, Select, Space, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Input, Space, Tag, Typography } from 'antd'
 import { LoginRequired } from '../components/AppShell.jsx'
 import ErrorBanner from '../components/ErrorBanner.jsx'
 import LoadingBlock from '../components/LoadingBlock.jsx'
@@ -19,18 +19,17 @@ import GradeReportPanel from '../components/GradeReportPanel.jsx'
 import {
   sampleFor,
   statusTagClass,
-  statusTagColor,
   formatOptionTime,
-  submissionOptionLabel,
   displaySubmissionItems,
   SlicePageThumb,
   frozenRubricKeyOf
 } from '../features/grading/gradingPresentation.jsx'
-import { FINDING_STATUS_LABEL, SUBMISSION_STATE_LABEL } from '../lib/constants.js'
+import { SUBMISSION_STATE_LABEL } from '../lib/constants.js'
 import { recognizeAnswerImages } from '../features/imaging/answerOcr.js'
 import { cropAnswerImageRegion } from '../features/imaging/answerImage.js'
 import { loadPageImage } from '../features/imaging/pageImages.js'
 import AiGradeResult from './AiGradePage/AiGradeResult.jsx'
+import GradeTargetCard from './AiGradePage/GradeTargetCard.jsx'
 import { compareAnswerPages, pageCropOf } from '../features/submission/paperSubmissionView.js'
 
 export default function AiGradePage({ route, me, onNavigate }) {
@@ -449,196 +448,38 @@ export default function AiGradePage({ route, me, onNavigate }) {
       {submissions.error ? <ErrorBanner error={submissions.error} title="提交列表加载失败" /> : null}
       {rubrics.loading || submissions.loading ? <LoadingBlock message="正在加载…" /> : null}
 
-      <Card title="1. 选择对象" style={{ marginBottom: 16 }}>
-        <div className="field">
-          <label className="field__label">学员</label>
-          <Select
-            style={{ width: '100%' }}
-            value={studentUid}
-            onChange={(value) => {
-              setStudentUid(value)
-              // 切换学员后清空不属于该学员的已选提交
-              if (value) {
-                const current = submissionItems.find((it) => String(it._id || it.id || '') === submissionId)
-                if (current && String(current.student_uid || '') !== value) setSubmissionId('')
-              }
-            }}
-            showSearch
-            optionFilterProp="label"
-            options={studentSelectOptions}
-          />
-        </div>
-
-        <div className="field">
-          <label className="field__label">提交记录</label>
-          <Select
-            style={{ width: '100%' }}
-            value={submissionId}
-            onChange={(value) => {
-              setSubmissionId(value)
-              const picked = submissionItems.find((it) => String(it._id || it.id || '') === value)
-              if (picked && picked.student_uid) setStudentUid(String(picked.student_uid))
-            }}
-            showSearch
-            optionFilterProp="label"
-            options={[
-              { value: '', label: '— 请选择 —' },
-              ...selectableSubmissionItems.map((item) => {
-                const id = item._id || item.id
-                return { value: id, label: submissionOptionLabel(item) }
-              })
-            ]}
-          />
-          {submissionItems.length === 0 && !submissions.loading ? (
-            <Typography.Text type="secondary" className="field__hint">
-              还没有提交记录。请先用学员账号上传作答，或直接在下方手工粘贴答案文本（本页支持绕过提交直接用文本批改）。
-            </Typography.Text>
-          ) : (
-            <Typography.Text type="secondary" className="field__hint">
-              当前学员有 {visibleSubmissionItems.length} 份提交；可按学员姓名 / 学号搜索，列表按提交时间倒序。
-            </Typography.Text>
-          )}
-        </div>
-
-        <div className="field">
-          <label className="field__label">采分点版本（按提交记录自动匹配）</label>
-          <Select
-            style={{ width: '100%' }}
-            value={rubricKey}
-            disabled={Boolean(frozenKey)}
-            onChange={(value) => setRubricKey(value)}
-            options={[
-              ...(frozenKey && !frozenRubricInList
-                ? [{ value: frozenKey, label: `提交冻结版本：${frozenKey.replace('@', ' v')}` }]
-                : []),
-              { value: '', label: '— 默认取该 rubric 的最新版本 —' },
-              ...rubricItems.map((item) => ({
-                value: item.rubric_id + '@' + item.version,
-                label: item.rubric_id + ' v' + item.version + ' · ' + (item.title || '') + ' · 满分 ' + item.total_score
-              }))
-            ]}
-          />
-          <Typography.Text type="secondary" className="field__hint">
-            {frozenKey
-              ? `已根据提交记录冻结的采分点快照自动匹配：${frozenKey.replace('@', ' v')}${selectedSubmission && selectedSubmission.rubric_title ? ' · ' + selectedSubmission.rubric_title : ''}（评分依据不可换用其它版本）。`
-              : submissionId
-                ? '该提交未冻结采分点版本（历史提交），请手动选择；新提交会自动带出并锁定。'
-                : '选择提交记录后自动带出该提交冻结的采分点版本。'}
-          </Typography.Text>
-        </div>
-
-        {existingAi ? (
-          <div>
-            <Alert
-              type="warning"
-              showIcon
-              role="alert"
-              message={<strong>该提交已有 AI 初批快照，不能覆盖（基线只读）</strong>}
-              description={
-                <div>
-                  <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-                    初批基线创建于 {existingAi.created_at || '未知'}，模型：
-                    {existingAi.model || '—'}，初批总分：{existingAi.ai_total_score ?? '—'} /{' '}
-                    {existingAi.max_score ?? '—'}。旧快照保留作审计与老师确认基线；
-                    如需用当前文本/新版本采分点重跑，请点「新建更正版本并重新初批」，会克隆一份新提交再运行。
-                  </Typography.Paragraph>
-                  <Space wrap>
-                    <Button
-                      type="primary"
-                      onClick={handleReviseRerun}
-                      loading={revise.busy}
-                      disabled={revise.busy || run.busy}
-                    >
-                      {revise.busy ? '正在新建并重新初批…' : '新建更正版本并重新初批'}
-                    </Button>
-                    <Button href={`#/teacher/review/${submissionId}`}>查看审核工作台（AI 基线与老师终审）</Button>
-                    <Button href={`#/report/${submissionId}`}>查看报告页（逐条规则）</Button>
-                  </Space>
-                  {revise.error ? (
-                    <div style={{ marginTop: 8 }}>
-                      <ErrorBanner
-                        error={revise.error}
-                        code={revise.error.code}
-                        message={revise.error.message}
-                        title="新建更正版本并重新初批失败"
-                      />
-                    </div>
-                  ) : null}
-                  {revise.newId && !revise.busy && !revise.error ? (
-                    <Typography.Paragraph type="success" style={{ marginTop: 8, marginBottom: 0 }}>
-                      已新建更正版本 {revise.newId} 并完成重新初批（旧快照保持不变）。
-                    </Typography.Paragraph>
-                  ) : null}
-                </div>
-              }
-            />
-            <Card
-              size="small"
-              title="已有 AI 初批快照内容（只读）"
-              style={{ marginTop: 10 }}
-            >
-              <Table
-                size="small"
-                pagination={false}
-                rowKey="code"
-                scroll={{ x: 'max-content' }}
-                dataSource={(Array.isArray(existingAi.findings) ? existingAi.findings : []).map((f) => {
-                  const line = (Array.isArray(existingAi.score_lines) ? existingAi.score_lines : []).find(
-                    (item) => item && item.code === f.code
-                  ) || {}
-                  return {
-                    code: f.code,
-                    status: f.status,
-                    max_score: f.max_score,
-                    awarded: line.awarded !== undefined ? line.awarded : null,
-                    quote: f.quote || '',
-                    reason: f.reason || '',
-                    downgrade_reason: f.downgrade_reason || ''
-                  }
-                })}
-                columns={[
-                  { title: '编号', key: 'code', render: (_, row) => <span className="mono">{row.code}</span> },
-                  {
-                    title: '状态',
-                    key: 'status',
-                    render: (_, row) => (
-                      <Tag color={statusTagColor(row.status)}>
-                        {FINDING_STATUS_LABEL[row.status] || row.status || '—'}
-                      </Tag>
-                    )
-                  },
-                  {
-                    title: '得分 / 满分',
-                    key: 'score',
-                    render: (_, row) => (
-                      <span>
-                        <strong>{row.awarded === null ? '—' : row.awarded}</strong> / {row.max_score ?? '—'}
-                      </span>
-                    )
-                  },
-                  {
-                    title: '证据摘句',
-                    key: 'quote',
-                    render: (_, row) => (
-                      <div style={{ maxWidth: 280 }}>{row.quote || <Typography.Text type="secondary">（无）</Typography.Text>}</div>
-                    )
-                  },
-                  {
-                    title: '判定说明',
-                    key: 'reason',
-                    render: (_, row) => (
-                      <Typography.Text type="secondary">
-                        {row.reason || '—'}
-                        {row.downgrade_reason ? `（降级：${row.downgrade_reason}）` : ''}
-                      </Typography.Text>
-                    )
-                  }
-                ]}
-              />
-            </Card>
-          </div>
-        ) : null}
-      </Card>
+      <GradeTargetCard
+        studentUid={studentUid}
+        onStudentChange={(value) => {
+          setStudentUid(value)
+          // 切换学员后清空不属于该学员的已选提交
+          if (value) {
+            const current = submissionItems.find((it) => String(it._id || it.id || '') === submissionId)
+            if (current && String(current.student_uid || '') !== value) setSubmissionId('')
+          }
+        }}
+        studentSelectOptions={studentSelectOptions}
+        submissionId={submissionId}
+        onSubmissionChange={(value) => {
+          setSubmissionId(value)
+          const picked = submissionItems.find((it) => String(it._id || it.id || '') === value)
+          if (picked && picked.student_uid) setStudentUid(String(picked.student_uid))
+        }}
+        submissionItems={submissionItems}
+        selectableSubmissionItems={selectableSubmissionItems}
+        visibleSubmissionItems={visibleSubmissionItems}
+        submitting={submissions.loading}
+        rubricKey={rubricKey}
+        onRubricChange={setRubricKey}
+        rubricItems={rubricItems}
+        frozenKey={frozenKey}
+        frozenRubricInList={frozenRubricInList}
+        selectedSubmission={selectedSubmission}
+        existingAi={existingAi}
+        revise={revise}
+        onReviseRerun={handleReviseRerun}
+        run={run}
+      />
 
       <Card
         title={
