@@ -183,7 +183,7 @@ test('后端安全修复静态核对：审核鉴权、初始化管理员、密�
   assert.match(api, /async function hasAnyAdmin\(\)[\s\S]{0,300}eq\('data->>role', ROLES\.ADMIN\)/)
   assert.match(api, /owner_id: appConfigLib\.SYSTEM_OWNER_ID/, '模型 API 密钥配置只写系统 owner 行')
   assert.match(api, /secret: true/, '密钥配置行标记 secret')
-  assert.ok(!/config\.aiKey|config\.ocr\./.test(api), '旧版密钥 / OCR 配置接口与读取逻辑已移除')
+  assert.ok(!/config\.aiKey|config\.ocr\.(?!anchor\.)/.test(api), '旧版密钥 / OCR 配置接口与读取逻辑已移除（OCR 题号锚点 config.ocr.anchor.* 除外）')
   assert.match(api, /data\.purged = true/)
   assert.match(api, /ANSWER_SNAPSHOT_MISMATCH/)
   assert.match(api, /RUBRIC_SNAPSHOT_MISMATCH/)

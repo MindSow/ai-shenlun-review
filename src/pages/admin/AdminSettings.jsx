@@ -24,7 +24,9 @@ import {
   testModelConfig,
   getProcessingToken,
   rotateProcessingToken,
-  disableProcessingToken
+  disableProcessingToken,
+  getOcrAnchorConfig,
+  saveOcrAnchorConfig
 } from '../../lib/api.js'
 
 const { Option, OptGroup } = Select
@@ -330,6 +332,75 @@ export default function AdminSettings({ route, me, onNavigate }) {
       setTokenAction({ busy: false, error: error, token: '', result: null })
     }
   }, [tokenAction.busy])
+
+  // 腾讯云 OCR 题号锚点（路线1）配置：默认 off；shadow 只写审计，commit 才改切分
+  const [ocrAnchor, setOcrAnchor] = useState({ loading: false, error: null, data: null })
+  const [ocrAnchorForm, setOcrAnchorForm] = useState({
+    mode: 'off',
+    engine: 'GeneralHandwritingOCR',
+    region: 'ap-guangzhou',
+    sample_rate: 1,
+    timeout_ms: 12000,
+    diff_tol_ratio: 0.02,
+    secret_id: '',
+    secret_key: ''
+  })
+  const [ocrAnchorSave, setOcrAnchorSave] = useState({ busy: false, error: null, result: null })
+
+  const applyOcrAnchorData = useCallback((data) => {
+    const d = data || {}
+    setOcrAnchor({ loading: false, error: null, data: d })
+    setOcrAnchorForm((prev) =>
+      Object.assign({}, prev, {
+        mode: d.mode || 'off',
+        engine: d.engine || 'GeneralHandwritingOCR',
+        region: d.region || 'ap-guangzhou',
+        sample_rate: d.sample_rate === undefined ? 1 : d.sample_rate,
+        timeout_ms: d.timeout_ms === undefined ? 12000 : d.timeout_ms,
+        diff_tol_ratio: d.diff_tol_ratio === undefined ? 0.02 : d.diff_tol_ratio,
+        secret_id: '',
+        secret_key: ''
+      })
+    )
+  }, [])
+
+  const loadOcrAnchor = useCallback(async () => {
+    if (!signedIn || !isAdmin) return
+    setOcrAnchor((prev) => Object.assign({}, prev, { loading: true, error: null }))
+    try {
+      const data = await getOcrAnchorConfig()
+      applyOcrAnchorData(data)
+    } catch (error) {
+      setOcrAnchor({ loading: false, error: error, data: null })
+    }
+  }, [signedIn, isAdmin, applyOcrAnchorData])
+
+  useEffect(() => {
+    loadOcrAnchor()
+  }, [loadOcrAnchor])
+
+  const handleSaveOcrAnchor = useCallback(async () => {
+    if (ocrAnchorSave.busy) return
+    setOcrAnchorSave({ busy: true, error: null, result: null })
+    try {
+      const payload = {
+        mode: ocrAnchorForm.mode,
+        engine: ocrAnchorForm.engine,
+        region: ocrAnchorForm.region,
+        sample_rate: Number(ocrAnchorForm.sample_rate),
+        timeout_ms: Number(ocrAnchorForm.timeout_ms),
+        diff_tol_ratio: Number(ocrAnchorForm.diff_tol_ratio)
+      }
+      if (String(ocrAnchorForm.secret_id || '').trim()) payload.secret_id = String(ocrAnchorForm.secret_id).trim()
+      if (String(ocrAnchorForm.secret_key || '').trim()) payload.secret_key = String(ocrAnchorForm.secret_key).trim()
+      const result = await saveOcrAnchorConfig(payload)
+      const next = Object.assign({}, ocrAnchor.data, result || {})
+      applyOcrAnchorData(next)
+      setOcrAnchorSave({ busy: false, error: null, result: result || null })
+    } catch (error) {
+      setOcrAnchorSave({ busy: false, error: error, result: null })
+    }
+  }, [ocrAnchorForm, ocrAnchor.data, ocrAnchorSave.busy, applyOcrAnchorData])
 
   if (!signedIn) {
     return <LoginRequired me={me} title="登录后查看应用设置" />
@@ -1046,6 +1117,151 @@ export default function AdminSettings({ route, me, onNavigate }) {
             message={<strong>应用绑定已保存</strong>}
             description={<Typography.Text type="secondary">{bindingSave.result.note}</Typography.Text>}
           />
+        ) : null}
+      </Card>
+
+      <Card
+        title="腾讯云 OCR 题号锚点（路线1）"
+        style={{ marginBottom: 16 }}
+        extra={
+          <Button onClick={loadOcrAnchor} loading={ocrAnchor.loading}>
+            刷新
+          </Button>
+        }
+      >
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="作用与风险"
+          description={
+            <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
+              off（默认）不调用、不产生费用。shadow 每页 1 次 OCR，只把锚点与视觉 crop 的偏差写进审计（ocr_anchor），
+              不改切分；commit 时探针 PASS 才用锚点切分替换视觉 crop。密钥只在服务端使用，接口只返回掩码。
+              建议先 shadow 跑满阈值再切 commit。
+            </Typography.Paragraph>
+          }
+        />
+        {ocrAnchor.error ? (
+          <ErrorBanner error={ocrAnchor.error} title="腾讯云 OCR 配置读取失败" onRetry={loadOcrAnchor} />
+        ) : null}
+        {ocrAnchor.loading && !ocrAnchor.data ? <LoadingBlock message="正在读取腾讯云 OCR 配置…" /> : null}
+        {ocrAnchor.data ? (
+          <>
+            <Space wrap style={{ marginBottom: 10 }}>
+              <Tag color={ocrAnchor.data.configured ? 'blue' : 'default'}>
+                {ocrAnchor.data.configured ? '已配置密钥（' + (ocrAnchor.data.source === 'env' ? '环境变量' : 'app_config') + '）' : '未配置密钥'}
+              </Tag>
+              <Tag color={ocrAnchor.data.mode === 'commit' ? 'green' : ocrAnchor.data.mode === 'shadow' ? 'blue' : 'default'}>
+                当前模式：{ocrAnchor.data.mode}
+              </Tag>
+              {ocrAnchor.data.updated_at ? (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  更新于 {formatTime(ocrAnchor.data.updated_at)}
+                </Typography.Text>
+              ) : null}
+            </Space>
+            <div className="field">
+              <label className="field__label">模式</label>
+              <Select
+                style={{ width: '100%' }}
+                value={ocrAnchorForm.mode}
+                onChange={(value) => setOcrAnchorForm((prev) => Object.assign({}, prev, { mode: value }))}
+                options={[
+                  { value: 'off', label: 'off · 不调用（默认，不产生费用）' },
+                  { value: 'shadow', label: 'shadow · 影子：每页 OCR 一次，只记审计不改切分' },
+                  { value: 'commit', label: 'commit · 命中 PASS 时用锚点切分替换视觉 crop' }
+                ]}
+              />
+            </div>
+            <div className="field">
+              <label className="field__label">识别引擎</label>
+              <Select
+                style={{ width: '100%' }}
+                value={ocrAnchorForm.engine}
+                onChange={(value) => setOcrAnchorForm((prev) => Object.assign({}, prev, { engine: value }))}
+                options={[
+                  { value: 'GeneralHandwritingOCR', label: 'GeneralHandwritingOCR · 通用手写体（主，0.15 元/次）' },
+                  { value: 'GeneralAccurateOCR', label: 'GeneralAccurateOCR · 高精度版（副，0.50 元/次；只用 WordsType=0）' }
+                ]}
+              />
+            </div>
+            <Space wrap size={12} style={{ width: '100%' }}>
+              <div className="field" style={{ width: 200 }}>
+                <label className="field__label">Region</label>
+                <Input
+                  value={ocrAnchorForm.region}
+                  onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { region: event.target.value }))}
+                  placeholder="ap-guangzhou"
+                />
+              </div>
+              <div className="field" style={{ width: 140 }}>
+                <label className="field__label">抽样比例（0–1）</label>
+                <Input
+                  value={ocrAnchorForm.sample_rate}
+                  onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { sample_rate: event.target.value }))}
+                  placeholder="1"
+                />
+              </div>
+              <div className="field" style={{ width: 140 }}>
+                <label className="field__label">超时（ms）</label>
+                <Input
+                  value={ocrAnchorForm.timeout_ms}
+                  onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { timeout_ms: event.target.value }))}
+                  placeholder="12000"
+                />
+              </div>
+              <div className="field" style={{ width: 160 }}>
+                <label className="field__label">diff 容差比例</label>
+                <Input
+                  value={ocrAnchorForm.diff_tol_ratio}
+                  onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { diff_tol_ratio: event.target.value }))}
+                  placeholder="0.02"
+                />
+              </div>
+            </Space>
+            <div className="field">
+              <label className="field__label">SecretId</label>
+              <Input
+                value={ocrAnchorForm.secret_id}
+                onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { secret_id: event.target.value }))}
+                placeholder={ocrAnchor.data.secret_id_masked ? '已保存：' + ocrAnchor.data.secret_id_masked + '（留空沿用）' : '腾讯云 API 密钥 SecretId'}
+                autoComplete="off"
+              />
+            </div>
+            <div className="field">
+              <label className="field__label">SecretKey</label>
+              <Input.Password
+                value={ocrAnchorForm.secret_key}
+                onChange={(event) => setOcrAnchorForm((prev) => Object.assign({}, prev, { secret_key: event.target.value }))}
+                placeholder={ocrAnchor.data.secret_key_masked ? '已保存：' + ocrAnchor.data.secret_key_masked + '（留空沿用）' : '腾讯云 API 密钥 SecretKey'}
+                autoComplete="off"
+              />
+            </div>
+            <Typography.Text type="secondary" className="field__hint">
+              {ocrAnchor.data.env && (ocrAnchor.data.env.secret_id || ocrAnchor.data.env.secret_key)
+                ? '检测到环境变量 TENCENT_OCR_* 已配置密钥；此处留空即沿用环境变量。'
+                : '密钥保存后在 app_config（id=ocr_tencent_config）里，页面只回显掩码；建议先在 shadow 跑满阈值再切 commit。'}
+            </Typography.Text>
+            <Space wrap style={{ marginTop: 10 }}>
+              <Button type="primary" onClick={handleSaveOcrAnchor} loading={ocrAnchorSave.busy} disabled={ocrAnchorSave.busy}>
+                {ocrAnchorSave.busy ? '保存中…' : '保存腾讯云 OCR 配置'}
+              </Button>
+            </Space>
+            {ocrAnchorSave.error ? (
+              <ErrorBanner error={ocrAnchorSave.error} title="腾讯云 OCR 配置保存失败" />
+            ) : null}
+            {ocrAnchorSave.result ? (
+              <Alert
+                type="success"
+                showIcon
+                role="status"
+                style={{ marginTop: 10 }}
+                message={<strong>已保存</strong>}
+                description={<Typography.Text type="secondary">{ocrAnchorSave.result.note || ''}</Typography.Text>}
+              />
+            ) : null}
+          </>
         ) : null}
       </Card>
 

@@ -687,7 +687,7 @@ test('前端接线：模型服务管理/模型列表展示/绑定选择/测试/�
   assert.match(CLIENT, /export const bindModelConfig = \(payload\) =>/)
   assert.match(CLIENT, /export const testModelConfig = \(serviceId, modelId\) =>/)
   assert.ok(!/getAiKeyConfig|setAiKey|clearAiKey|testAiKey|getOcrConfig|setOcrConfig|clearOcrConfig|testOcrConfig/.test(CLIENT), '旧版设置接口封装已移除')
-  assert.ok(!/config\.aiKey|config\.ocr/.test(CLIENT), '前端不再调用旧版接口')
+  assert.ok(!/config\.aiKey|config\.ocr\.(?!anchor\.)/.test(CLIENT), '前端不再调用旧版接口（OCR 题号锚点 config.ocr.anchor.* 除外）')
 
   assert.match(SETTINGS, /模型 API 管理/)
   assert.match(SETTINGS, /应用模型绑定/)

@@ -692,6 +692,10 @@ export const getProcessingToken = () => callRaw('config.processing.token.get')
 export const rotateProcessingToken = () => callRaw('config.processing.token.rotate')
 /** 停用调度凭证（仅管理员；external cron 立即被拒绝） */
 export const disableProcessingToken = () => callRaw('config.processing.token.disable')
+/** 腾讯云 OCR 题号锚点配置（仅管理员；密钥只返回掩码） */
+export const getOcrAnchorConfig = () => callRaw('config.ocr.anchor.get')
+/** 保存腾讯云 OCR 题号锚点配置（仅管理员；secret 留空表示沿用已保存值） */
+export const saveOcrAnchorConfig = (payload) => callRaw('config.ocr.anchor.save', payload || {})
 
 /* ------------------------------------------------------------------ */
 /* 学员身份（自建，不使用平台员工身份）                                 */

@@ -35,7 +35,7 @@ const runtimeDeps = { ...runtime }
 /* 分发表与入口：各 handler 组依赖由 runtime 注入，实现位于 handlers/<组>.js       */
 /* ========================================================================== */
 const modelHandlers = require('./handlers/model').createModelHandlers({ ...runtimeDeps })
-const { readConfigRow, readModelRegistryRow, saveModelRegistryRow, purgeLegacyConfigRows, loadModelRegistry, modelPublicState, resolveAiRuntime, readOcrRuntimeSettings, discoverServiceModels, pingTextModel, callAiJson, callGradingModel, callGradingModelWithBudget, handleConfigModelGet, handleConfigModelSave, handleConfigModelRefresh, handleConfigModelRemove, handleConfigModelBind, handleConfigModelTest, handleOcrRecognize, handleConfigProcessingTokenGet, handleConfigProcessingTokenRotate, handleConfigProcessingTokenDisable } = modelHandlers
+const { readConfigRow, readModelRegistryRow, saveModelRegistryRow, purgeLegacyConfigRows, loadModelRegistry, modelPublicState, resolveAiRuntime, readOcrRuntimeSettings, discoverServiceModels, pingTextModel, callAiJson, callGradingModel, callGradingModelWithBudget, handleConfigModelGet, handleConfigModelSave, handleConfigModelRefresh, handleConfigModelRemove, handleConfigModelBind, handleConfigModelTest, handleOcrRecognize, handleConfigProcessingTokenGet, handleConfigProcessingTokenRotate, handleConfigProcessingTokenDisable, handleConfigOcrAnchorGet, handleConfigOcrAnchorSave } = modelHandlers
 Object.assign(runtimeDeps, modelHandlers)
 const rubricHandlers = require('./handlers/rubric').createRubricHandlers({ ...runtimeDeps })
 const { handleRubricImport, handleRubricList, handleRubricGet, resolveRubricBind } = rubricHandlers
@@ -122,6 +122,8 @@ const HANDLERS = Object.freeze({
   'config.processing.token.get': handleConfigProcessingTokenGet,
   'config.processing.token.rotate': handleConfigProcessingTokenRotate,
   'config.processing.token.disable': handleConfigProcessingTokenDisable,
+  'config.ocr.anchor.get': handleConfigOcrAnchorGet,
+  'config.ocr.anchor.save': handleConfigOcrAnchorSave,
   'config.model.save': handleConfigModelSave,
   'config.model.remove': handleConfigModelRemove,
   'config.model.bind': handleConfigModelBind,

@@ -792,6 +792,150 @@ async function handleConfigModelTest(payload) {
   })
 }
 
+/* --------------------------- 腾讯云 OCR 题号锚点配置（路线1 开关） --------------------------- */
+
+/** app_config 行 id（与 student-api anchorProbe.js 读取同口径） */
+const OCR_ANCHOR_CONFIG_ID = 'ocr_tencent_config'
+const OCR_ANCHOR_MODES = ['off', 'shadow', 'commit']
+const OCR_ANCHOR_ENGINES = ['GeneralHandwritingOCR', 'GeneralAccurateOCR']
+
+async function readOcrAnchorRow() {
+  const rows = await query('app_config', function (q) {
+    return q.eq('id', OCR_ANCHOR_CONFIG_ID).limit(1)
+  })
+  return rows.length ? rows[0] : null
+}
+
+function ocrAnchorPublicState(row, envFallback) {
+  const d = row && isPlainObject(row.data) ? row.data : {}
+  const secretId = asString(d.secret_id, '') || asString(d.secretId, '')
+  const secretKey = asString(d.secret_key, '') || asString(d.secretKey, '')
+  const envId = asString(envFallback && envFallback.secretId, '')
+  const envKey = asString(envFallback && envFallback.secretKey, '')
+  const mode = asString(d.mode, '').toLowerCase()
+  return {
+    configured: Boolean(secretId && secretKey) || Boolean(envId && envKey),
+    source: secretId && secretKey ? 'app_config' : envId || envKey ? 'env' : 'none',
+    mode: OCR_ANCHOR_MODES.indexOf(mode) >= 0 ? mode : 'off',
+    engine: asString(d.engine, '').trim() || 'GeneralHandwritingOCR',
+    region: asString(d.region, '').trim() || 'ap-guangzhou',
+    sample_rate: Number.isFinite(Number(d.sample_rate)) ? Number(d.sample_rate) : 1,
+    timeout_ms: Number.isFinite(Number(d.timeout_ms)) ? Number(d.timeout_ms) : 12000,
+    diff_tol_ratio: Number.isFinite(Number(d.diff_tol_ratio)) ? Number(d.diff_tol_ratio) : 0.02,
+    secret_id_masked: secretId ? String(secretId).slice(0, 4) + '...' + String(secretId).slice(-4) : '',
+    secret_key_masked: secretKey ? appConfigLib.maskApiKey(secretKey) : '',
+    updated_at: asString(d.updated_at, ''),
+    updated_by: asString(d.updated_by, ''),
+    env: { secret_id: Boolean(envId), secret_key: Boolean(envKey) }
+  }
+}
+
+/** 读取腾讯云 OCR 题号锚点配置（仅管理员；密钥只返回掩码） */
+async function handleConfigOcrAnchorGet() {
+  const actor = await requireAdmin()
+  const row = await readOcrAnchorRow()
+  const envFallback = {
+    secretId: String(process.env.TENCENT_OCR_SECRET_ID || '').trim(),
+    secretKey: String(process.env.TENCENT_OCR_SECRET_KEY || '').trim()
+  }
+  return ok(
+    Object.assign(ocrAnchorPublicState(row, envFallback), {
+      requested_by: actor.uid,
+      note:
+        'mode 默认 off（不调用、不产生费用）；shadow 只记录锚点与视觉 crop 的偏差，不改切分；commit 时探针 PASS 才用锚点切分替换视觉 crop。建议先 shadow 跑满阈值再切 commit。'
+    })
+  )
+}
+
+/** 保存腾讯云 OCR 题号锚点配置（仅管理员）。secret_id / secret_key 留空表示沿用已保存值 */
+async function handleConfigOcrAnchorSave(payload) {
+  const actor = await requireAdmin()
+  const prev = await readOcrAnchorRow()
+  const prevData = prev && isPlainObject(prev.data) ? prev.data : {}
+  const d = payload && typeof payload === 'object' ? payload : {}
+
+  const modeRaw = d.mode === undefined || d.mode === null ? (prevData.mode || 'off') : String(d.mode).trim().toLowerCase()
+  if (OCR_ANCHOR_MODES.indexOf(modeRaw) < 0) {
+    return fail('BAD_ARGUMENT', 'mode 只能是 off / shadow / commit')
+  }
+  const engineRaw = d.engine === undefined || d.engine === null ? (prevData.engine || 'GeneralHandwritingOCR') : String(d.engine).trim()
+  if (OCR_ANCHOR_ENGINES.indexOf(engineRaw) < 0) {
+    return fail('BAD_ARGUMENT', 'engine 只能是 GeneralHandwritingOCR / GeneralAccurateOCR')
+  }
+
+  const secretIdIn = asString(d.secret_id, '').trim()
+  const secretKeyIn = asString(d.secret_key, '').trim()
+  const clearSecret = d.clear_secret === true
+  const envSecretId = String(process.env.TENCENT_OCR_SECRET_ID || '').trim()
+  const envSecretKey = String(process.env.TENCENT_OCR_SECRET_KEY || '').trim()
+  // 环境变量已配密钥且表单未覆盖：可只改 mode/engine，不强制重填
+  const envReady = Boolean(envSecretId && envSecretKey)
+  const nextSecretId = clearSecret ? '' : secretIdIn || asString(prevData.secret_id || prevData.secretId, '')
+  const nextSecretKey = clearSecret ? '' : secretKeyIn || asString(prevData.secret_key || prevData.secretKey, '')
+  if (modeRaw !== 'off' && !envReady && !(nextSecretId && nextSecretKey)) {
+    return fail('TENCENT_OCR_NOT_CONFIGURED', '开启 shadow/commit 前需要先填写腾讯云 OCR 的 SecretId 与 SecretKey（或配置环境变量 TENCENT_OCR_*）')
+  }
+  if (!clearSecret && (secretIdIn || secretKeyIn) && (secretIdIn.length > 128 || secretKeyIn.length > 128)) {
+    return fail('BAD_ARGUMENT', 'SecretId / SecretKey 过长')
+  }
+
+  const at = nowIso()
+  const data = {
+    kind: 'ocr_tencent_config',
+    mode: modeRaw,
+    engine: engineRaw,
+    region: asString(d.region === undefined || d.region === null ? prevData.region || 'ap-guangzhou' : d.region, '') || 'ap-guangzhou',
+    sample_rate: (function () {
+      const v = d.sample_rate === undefined || d.sample_rate === null ? Number(prevData.sample_rate) : Number(d.sample_rate)
+      return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1
+    })(),
+    timeout_ms: (function () {
+      const v = d.timeout_ms === undefined || d.timeout_ms === null ? Number(prevData.timeout_ms) : Number(d.timeout_ms)
+      return Number.isFinite(v) ? Math.min(20000, Math.max(1000, v)) : 12000
+    })(),
+    diff_tol_ratio: (function () {
+      const v = d.diff_tol_ratio === undefined || d.diff_tol_ratio === null ? Number(prevData.diff_tol_ratio) : Number(d.diff_tol_ratio)
+      return Number.isFinite(v) && v > 0 ? v : 0.02
+    })(),
+    secret_id: nextSecretId,
+    secret_key: nextSecretKey,
+    updated_at: at,
+    updated_by: actor.uid
+  }
+  await rdb()
+    .from(tableOf('app_config'))
+    .upsert(
+      {
+        id: OCR_ANCHOR_CONFIG_ID,
+        owner_id: '__mcp_system__',
+        data: data,
+        created_at: at,
+        updated_at: at
+      },
+      { onConflict: 'id' }
+    )
+    .select()
+  await writeAudit(actor, 'config.ocr.anchor.save', {
+    mode: modeRaw,
+    engine: engineRaw,
+    region: data.region,
+    sample_rate: data.sample_rate,
+    timeout_ms: data.timeout_ms,
+    diff_tol_ratio: data.diff_tol_ratio,
+    secret_cleared: clearSecret,
+    secret_updated: Boolean(secretIdIn || secretKeyIn),
+    secret_source: nextSecretId && nextSecretKey ? 'app_config' : envReady ? 'env' : 'none'
+  })
+  return ok(
+    Object.assign(ocrAnchorPublicState({ data: data }, { secretId: envSecretId, secretKey: envSecretKey }), {
+      note:
+        modeRaw === 'off'
+          ? '已关闭腾讯云 OCR 题号锚点（不调用、不产生费用）。'
+          : '已保存；下次后台处理该页时生效（每页 1 次调用）。shadow 不会改切分结果。'
+    })
+  )
+}
+
 async function handleOcrRecognize(payload) {
   const auth = await requireStaffRole([ROLES.ADMIN, ROLES.TEACHER])
   const actor = auth.actor
@@ -852,7 +996,9 @@ async function handleOcrRecognize(payload) {
     handleOcrRecognize,
     handleConfigProcessingTokenGet,
     handleConfigProcessingTokenRotate,
-    handleConfigProcessingTokenDisable
+    handleConfigProcessingTokenDisable,
+    handleConfigOcrAnchorGet,
+    handleConfigOcrAnchorSave
   }
 }
 
