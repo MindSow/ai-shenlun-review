@@ -174,20 +174,25 @@ export function splitsPayload(pages, splitMap) {
  */
 /**
  * 作答切片展示顺序比较器（纯函数，前后端展示共用同一阅读顺序）：
- * 1) 跨页按来源整卷页号（source_page_no，缺省 page_no）升序；
- * 2) 同一来源页多块切片：上下关系（纵向重叠 ≤ 较矮块 50%）按 y 从上到下；
+ * 1) 仅当老师/管理员手动调整过顺序（paper.slice.reorder 会写 slice_order_at）时，按 slice_order；
+ *    自动切分时写入的 slice_order 只是生成顺序（曾出现与来源整卷页号相反，导致跨页题两页颠倒），
+ *    未手动调整过时不参与排序；
+ * 2) 跨页按来源整卷页号（source_page_no，缺省 page_no）升序；
+ * 3) 同一来源页多块切片：上下关系（纵向重叠 ≤ 较矮块 50%）按 y 从上到下；
  *    左右并排（纵向大面积重叠）按 x 从左到右；
- * 3) 最后按切片页号 page_no、id 稳定排序。
+ * 4) 最后按切片页号 page_no、id 稳定排序。
  */
 export function compareAnswerPages(a, b) {
   const left = a && typeof a === 'object' ? a : {}
   const right = b && typeof b === 'object' ? b : {}
-  // 老师手动调整过顺序（slice_order）优先
-  const sa = Number(left.slice_order)
-  const sb = Number(right.slice_order)
-  const hasSa = Number.isFinite(sa) && sa > 0
-  const hasSb = Number.isFinite(sb) && sb > 0
-  if (hasSa && hasSb && sa !== sb) return sa - sb
+  // 手动调整过的顺序优先（两边都带手动标记才生效，避免与未调整页混排时错位）
+  if (left.slice_order_at && right.slice_order_at) {
+    const sa = Number(left.slice_order)
+    const sb = Number(right.slice_order)
+    const hasSa = Number.isFinite(sa) && sa > 0
+    const hasSb = Number.isFinite(sb) && sb > 0
+    if (hasSa && hasSb && sa !== sb) return sa - sb
+  }
   const orderOf = (page) => {
     const src = Number(page.source_page_no)
     if (Number.isFinite(src) && src > 0) return src

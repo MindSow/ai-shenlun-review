@@ -1,6 +1,6 @@
 {
   "name": "ai-shenlun-review",
-  "version": "0.1.219",
+  "version": "0.1.235",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.34.5",

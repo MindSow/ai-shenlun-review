@@ -514,7 +514,7 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
           return { label: String(item.question_id || ''), crop: item.crop || null }
         })
       }
-      preparedById[pageId] = { page: page, data: base, changed: false, rotate: 0, source: 'vision', transformed: false }
+      preparedById[pageId] = { page: page, data: base, changed: false, rotate: 0, source: 'vision', transformed: false, verifyApplied: false }
       continue
     }
 
@@ -613,7 +613,8 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       transformed: Boolean(processed && (processed.rotated || trimmed)),
       rotate: rotate,
       source: 'vision',
-      changed: true
+      changed: true,
+      verifyApplied: Boolean(result && result.verifyApplied)
     }
   }
 
@@ -664,8 +665,8 @@ async function autoAnalyzePaperPages(db, pagesTable, events, ctx, info, pages, o
       auto_assign_uncertain: false,
       auto_assign_checked: true,
       auto_assign_checked_at: at,
-      auto_assign_verified: Boolean(result && result.verifyApplied),
-      auto_assign_verified_at: result && result.verifyApplied ? at : null
+      auto_assign_verified: Boolean(prep.verifyApplied),
+      auto_assign_verified_at: prep.verifyApplied ? at : null
     })
     if (prep.changed) {
       const updated = await db

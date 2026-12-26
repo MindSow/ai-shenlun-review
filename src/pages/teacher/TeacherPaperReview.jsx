@@ -83,11 +83,17 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
   const [retryNotice, setRetryNotice] = useState(null)
   const [orderBusyId, setOrderBusyId] = useState('')
   const [previewSlice, setPreviewSlice] = useState(null)
+  const [waitingReset, setWaitingReset] = useState(false)
   const answerOwnerRef = useRef({})
   const ocrBusyRef = useRef({})
   const runBusyRef = useRef({})
   const saveBusyRef = useRef({})
   const resplitWatchRef = useRef(false)
+  // 点击「重新切分 / 删除切片与OCR文字」后，后台要先作废旧切片并把父提交 split_done 置回 false。
+  // 这之前立刻刷新拿到的还是旧数据（split_done=true + 旧切片）：不能当成「已完成」，也不能停止轮询；
+  // resetSeenRef 记录是否已观察到后端重置；resetWaitsRef 计数防止后台始终没开始重置时无限等待。
+  const resetSeenRef = useRef(false)
+  const resetWaitsRef = useRef(0)
 
   const notifyResplitState = useCallback((data) => {
     // resplitWatchRef: '' 未等待；'resplit' 重新切分（含清理切片后重切）；'retry' 重试后台处理
@@ -95,17 +101,38 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     const parentData = data && data.parent ? data.parent : null
     if (!parentData) return
     const processingInfo = parentData.auto_processing && typeof parentData.auto_processing === 'object' ? parentData.auto_processing : {}
+    if (parentData.split_done !== true) {
+      // 后端已把旧切片作废/开始重新切分：此后才允许按 split_done=true 判定完成
+      resetSeenRef.current = true
+      resetWaitsRef.current = 0
+      setWaitingReset(false)
+    }
     if (parentData.split_done === true) {
+      if (!resetSeenRef.current) {
+        // 刚点「重新切分/清理切片」时后台可能还没提交 reset，刷新到的是旧的 split_done=true 数据：
+        // 不能误报「重新切分完成」，继续轮询等后端重置后再按真正完成提示。
+        resetWaitsRef.current += 1
+        if (resetWaitsRef.current > 18) {
+          resplitWatchRef.current = false
+          setWaitingReset(false)
+          setRetryNotice({ tone: 'error', text: '后台还没有开始重新切分（超过 1 分钟未重置旧切片），请再点一次「重新切分」' })
+        }
+        return
+      }
+      const mode = resplitWatchRef.current
       resplitWatchRef.current = false
       const count = Array.isArray(data.questions) ? data.questions.length : 0
-      const text = `${resplitWatchRef.current === 'retry' ? '后台处理完成' : '重新切分完成'}：已生成 ${count} 题切片`
+      const uncoveredNos = Array.isArray(processingInfo.uncovered_question_nos) ? processingInfo.uncovered_question_nos : []
+      const skipped = uncoveredNos.length > 0 ? `（${uncoveredNos.join('、')} 未识别到作答区域，未生成切片）` : ''
+      const text = `${mode === 'retry' ? '后台处理完成' : '重新切分完成'}：已生成 ${count} 题切片${skipped}`
       notifySuccess(text)
-      setRetryNotice({ tone: 'success', text })
+      setRetryNotice({ tone: uncoveredNos.length > 0 ? 'warning' : 'success', text })
       return
     }
     if (String(processingInfo.status || '') === 'failed') {
       const prefix = resplitWatchRef.current === 'retry' ? '后台处理失败' : '重新切分失败'
       resplitWatchRef.current = false
+      setWaitingReset(false)
       const text = `${prefix}：${String(processingInfo.error || '后台处理失败')}`
       notifyError(text)
       setRetryNotice({ tone: 'error', text })
@@ -173,7 +200,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
 
   const processing = parent && parent.auto_processing && typeof parent.auto_processing === 'object' ? parent.auto_processing : {}
   const processingFailed = String(processing.status || '') === 'failed'
-  // 整卷尚未切分完成：自动轮询刷新（getPaperSubmissionForTeacher 会由服务端代为推进后台处理一段），
+  // 整卷尚未切分完成：自动轮询刷新（服务端会把推进请求发出去后立即返回，不等整批识别跑完），
   // 切片生成后自动显示；失败后停止轮询，等管理员/老师点「重试后台处理」
   const paperPending = Boolean(
     parent &&
@@ -181,8 +208,14 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       parent.split_done !== true &&
       !processingFailed
   )
+  const pendingDonePages = Number(processing.done_pages) || 0
+  const pendingTotalPages = Number(processing.total_pages) || Number(parent && parent.page_count) || 0
+  // 后台按已识别题目先切分，个别题目没找到作答区域时在这里提示（不会再整卷失败卡住）
+  const uncoveredNos = parent && parent.split_done === true && Array.isArray(processing.uncovered_question_nos)
+    ? processing.uncovered_question_nos.map((no) => String(no || '')).filter(Boolean)
+    : []
   useEffect(() => {
-    if (!signedIn || !submissionId || !paperPending) return undefined
+    if (!signedIn || !submissionId || !(paperPending || waitingReset)) return undefined
     let alive = true
     let timer = null
     const schedule = () => {
@@ -205,12 +238,16 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       alive = false
       if (timer) clearTimeout(timer)
     }
-  }, [signedIn, submissionId, paperPending, notifyResplitState])
+  }, [signedIn, submissionId, paperPending, waitingReset, notifyResplitState])
   async function handleRetryProcessing() {
     if (!submissionId || retryBusy) return
     setRetryBusy(true)
     setRetryNotice(null)
     resplitWatchRef.current = 'retry'
+    // 失败记录本来就是 split_done=false，直接按「处理中 → 完成/失败」等待
+    resetSeenRef.current = true
+    resetWaitsRef.current = 0
+    setWaitingReset(false)
     try {
       await retryPaperProcessingIssue(submissionId)
       notifyInfo('已重新启动后台处理，完成后会自动提示切片结果…')
@@ -232,6 +269,10 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     setResplitBusy(true)
     setRetryNotice(null)
     resplitWatchRef.current = 'resplit'
+    // 重新切分是异步重置：先等后端把 split_done 置回 false（期间页面轮询不中断，也不把旧数据误报成「已完成」）
+    resetSeenRef.current = false
+    resetWaitsRef.current = 0
+    setWaitingReset(true)
     try {
       await resplitPaperSubmission(submissionId)
       // 重新切分会作废旧切片并新建子提交：清空旧 OCR 文本归属与逐页提示，避免残留旧切分的识别结果
@@ -242,6 +283,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       setRetryNotice({ tone: 'info', text: '已开始重新切分（重新判方向/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' })
     } catch (error) {
       resplitWatchRef.current = false
+      setWaitingReset(false)
       setRetryNotice({
         tone: 'error',
         text: (error && error.message) || '重新切分失败，请稍后再试'
@@ -279,6 +321,9 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
     setRetryNotice(null)
     // 清理切片后会自动按新规则重新切分：同样监听切分完成/失败并给出明确提示
     resplitWatchRef.current = 'resplit'
+    resetSeenRef.current = false
+    resetWaitsRef.current = 0
+    setWaitingReset(true)
     try {
       await deletePaperSubmission(submissionId)
       notifyInfo('已清理切片并开始重新切分，完成后会自动提示新切片结果…')
@@ -286,6 +331,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
       await load()
     } catch (error) {
       resplitWatchRef.current = false
+      setWaitingReset(false)
       setRetryNotice({ tone: 'error', text: (error && error.message) || '清理切片失败，请重试' })
     } finally {
       setDeleteBusy(false)
@@ -481,6 +527,41 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
             page={previewSlice && previewSlice.page ? previewSlice.page : null}
             title={previewSlice ? previewSlice.title : ''}
           />
+          {paperPending ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="正在后台切分整卷…"
+              description={
+                <span>
+                  已识别 {pendingDonePages} / {pendingTotalPages || '…'} 页
+                  {String(processing.status || '') === 'processing'
+                    ? '（后台正在逐页识别题目与作答区域，每页需要多次模型调用，通常要 1~3 分钟）'
+                    : '（已进入后台队列，稍后自动开始）'}
+                  ；完成后本页会自动刷新并显示切片，保持页面打开即可。
+                </span>
+              }
+            />
+          ) : null}
+          {waitingReset && !paperPending ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message="正在启动后台重新切分…"
+              description="已提交重新切分请求，正在等待服务端重置旧切片（通常几秒）；随后会自动显示识别进度并刷新新切片，保持页面打开即可。"
+            />
+          ) : null}
+          {uncoveredNos.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              style={{ marginBottom: 16 }}
+              message={`有 ${uncoveredNos.length} 题未识别到作答区域（${uncoveredNos.join('、')}），这些题没有生成切片`}
+              description="其余题目已按识别结果正常切分，可以先批阅；如果这些题确实作答了，请检查学员上传的图片是否完整清晰，再点上方「重新切分」（管理员可用「删除切片与OCR文字」）重新识别。未生成切片的题目在下方显示「无作答切片」，整卷报告需要全部题目都有作答才能生成。"
+            />
+          ) : null}
           {processingFailed ? (
             <Alert
               type="error"
@@ -514,7 +595,7 @@ export default function TeacherPaperReview({ route, me, onNavigate }) {
           ) : null}
           {retryNotice ? (
             <Alert
-              type={retryNotice.tone === 'success' ? 'success' : 'error'}
+              type={retryNotice.tone === 'success' ? 'success' : retryNotice.tone === 'warning' ? 'warning' : 'error'}
               showIcon
               style={{ marginBottom: 12 }}
               message={retryNotice.text}

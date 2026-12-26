@@ -49,7 +49,7 @@
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm test          # 491 条 Node 测试（scripts/rubric/__tests__，完整仓库自带）
+pnpm test          # 539 条 Node 测试（scripts/rubric/__tests__，完整仓库自带）
 pnpm run build     # 产物输出 dist/
 pnpm run dev       # 本地 Vite（仅前端；正式预览走平台的云端开发环境）
 ```

@@ -129,7 +129,7 @@ async function paperBgResetAssignments(db, pagesTable, pages, options) {
  * 未覆盖题目的补救：用「完整题目清单」重新识别（不再只给缺失题目——只给缺失题会让模型倾向在每页都回答它，
  * 导致同一题被分配到所有页、切片暴增）。候选必须与已有题目区域不大量重叠，且非作文类题目只能落到一个来源页。
  */
-async function paperBgSupplementUncovered(db, pagesTable, info, pages, uncoveredIds, runtime) {
+async function paperBgSupplementUncovered(db, pagesTable, info, pages, uncoveredIds, runtime, guard) {
   const allPublished = publishedQuestionsOf(info)
   const missingIds = {}
   ;(Array.isArray(uncoveredIds) ? uncoveredIds : []).forEach(function (qid) {
@@ -163,6 +163,16 @@ async function paperBgSupplementUncovered(db, pagesTable, info, pages, uncovered
     const pd = paperPageDataOf(page)
     const dataUrl = String(pd.image_data || '')
     if (!pageId || !dataUrl) continue
+    // 补救识别逐页调用视觉模型（每页最长 12s）：每次调用前续租 + 检查时间预算，
+    // 避免长时间补救期间租约 45s 过期被别的实例/轮询重复接管同一份整卷（表现为「已识别 5/5 却一直不出切片」）。
+    if (guard && typeof guard.touch === 'function') {
+      try {
+        await guard.touch()
+      } catch (error) {
+        /* 续租失败不阻断补救 */
+      }
+    }
+    if (guard && typeof guard.expired === 'function' && guard.expired()) break
     let assign = null
     try {
       assign = await requestAutoAnalyzeFromVision(runtime, dataUrl, allPublished)
@@ -645,7 +655,15 @@ async function runPaperBackgroundProcessing(parentId, options) {
             info,
             pages,
             collective.uncoveredQuestionIds,
-            runtime
+            runtime,
+            {
+              touch: function () {
+                return paperBgPatchAuto(db, submissions, id, function (auto) {
+                  if (auto.lease && auto.lease.token === token) auto.lease.at = new Date().toISOString()
+                  return auto
+                })
+              }
+            }
           )
           if (supplemented.added > 0) {
             pages = await loadPaperSourcePages(db, pagesTable, id)
@@ -682,17 +700,19 @@ async function runPaperBackgroundProcessing(parentId, options) {
       leaseHeld = false
       return { ok: false, error: message, code: 'AUTO_ASSIGN_INCOMPLETE' }
     }
-    if (collective.uncoveredQuestionIds.length > 0) {
-      const missingNames = collective.uncoveredQuestionIds.map(function (qid) {
-        const q = info.questionMap && info.questionMap[qid] ? info.questionMap[qid].data || {} : {}
-        return String(q.question_no || qid).slice(0, 20)
-      })
-      const message = '后台未识别到部分题目的作答区域（' + collective.uncoveredQuestionIds.length + ' 题：' + missingNames.join('、') + '）'
-      // 下次重试重新调用视觉模型（旧识别结果未覆盖这些题目，直接复用必然再次失败）
-      await paperBgResetAssignments(db, pagesTable, pages)
-      await paperBgMarkFailed(db, submissions, events, id, message)
-      leaseHeld = false
-      return { ok: false, error: message, code: 'AUTO_ASSIGN_INCOMPLETE' }
+    // 补救后仍有题目找不到作答区域（学员该题未作答、作答在别的照片里、或模型始终没框到）：
+    // 不再让整卷一直失败——先按已识别的题目切分（其余题目可正常批阅），把缺失题号记进
+    // auto_processing.uncovered_question_ids / uncovered_question_nos，由老师/管理员页面提示确认。
+    const uncoveredQuestionIds = collective.uncoveredQuestionIds.slice()
+    const uncoveredNames = uncoveredQuestionIds.map(function (qid) {
+      const q = info.questionMap && info.questionMap[qid] ? info.questionMap[qid].data || {} : {}
+      return String(q.question_no || qid).slice(0, 20)
+    })
+    if (uncoveredQuestionIds.length > 0) {
+      logInternalError(
+        'paper background uncovered questions',
+        new Error(uncoveredQuestionIds.length + ' 题未识别到作答区域（' + uncoveredNames.join('、') + '），按已识别题目先切分')
+      )
     }
     const plan = paperSubmissionLib.planPageSplits({
       pages: pages,
@@ -758,6 +778,9 @@ async function runPaperBackgroundProcessing(parentId, options) {
       auto.page_count = plan.total_pages
       auto.slice_count = plan.total_assignments
       auto.pages = orientationReport
+      auto.uncovered_question_ids = uncoveredQuestionIds
+      auto.uncovered_question_nos = uncoveredNames
+      auto.uncovered_count = uncoveredQuestionIds.length
       auto.lease = null
       auto.error = ''
       return auto
@@ -768,7 +791,9 @@ async function runPaperBackgroundProcessing(parentId, options) {
       done: true,
       question_count: applied.splitMeta.length,
       page_count: plan.total_pages,
-      slice_count: plan.total_assignments
+      slice_count: plan.total_assignments,
+      uncovered_question_ids: uncoveredQuestionIds,
+      uncovered_question_nos: uncoveredNames
     }
   } catch (error) {
     logInternalError('paper background process', error)

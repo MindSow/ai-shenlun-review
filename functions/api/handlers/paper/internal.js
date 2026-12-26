@@ -140,11 +140,56 @@ async function kickStudentPaperQueue(waitMs) {
   return callStudentPaperInternal('paper.processing.queue', {}, 'queue', waitMs)
 }
 
+/**
+ * 后台推进「发出去就返回」：给内部调用带上 background:true，student-api 收到后立即回
+ * { ok:true, started:true, queued:true }，实际识别/切分在 student-api 进程内继续。
+ * api 侧最多等 graceMs；超时也返回「已启动」占位，不让 api 请求被整批视觉识别拖到 40s+
+ * （前端 48s 超时、按钮看起来没反应）。调用方靠页面轮询 / 心跳 / 队列续跑看到结果。
+ * 快速返回的真实结果（无法签名、被租约跳过、参数错误等）原样返回；无法签名或连接失败返回 null。
+ */
+async function fireStudentPaperInternal(action, payload, signMessage, graceMs) {
+  const grace = Number(graceMs) > 0 ? Number(graceMs) : 2000
+  let timer = null
+  // background 模式下 student-api 会立即回执，这里传较大的 wait_ms（其后台处理单次预算按它计）：
+  // 轮询/重试触发的整卷处理每次可连续跑更久（一页最坏约 40s），减少跨请求续跑的等待，页面更快出切片。
+  const task = callStudentPaperInternal(action, Object.assign({ background: true }, payload || {}), signMessage, 28000)
+    .then(function (value) {
+      return { settled: true, value: value }
+    })
+    .catch(function () {
+      return { settled: true, value: null }
+    })
+  const timerPromise = new Promise(function (resolve) {
+    timer = setTimeout(function () {
+      resolve({ settled: false, value: null })
+    }, grace)
+  })
+  const first = await Promise.race([task, timerPromise])
+  if (timer) clearTimeout(timer)
+  if (first.settled) return first.value
+  return { ok: true, started: true, queued: true, background: true, done: false, pending: null }
+}
+
+/** 教师侧快速触发指定整卷的后台处理（不等整批识别跑完，最多等 graceMs 拿回执） */
+async function fireStudentPaperProcessing(parentId, graceMs) {
+  const id = asString(parentId, '').trim()
+  if (!id) return null
+  return fireStudentPaperInternal('paper.processing.kick', { paper_submission_id: id }, id, graceMs)
+}
+
+/** 快速触发后台队列 worker（不等整批跑完，最多等 graceMs 拿回执） */
+async function fireStudentPaperQueue(graceMs) {
+  return fireStudentPaperInternal('paper.processing.queue', {}, 'queue', graceMs)
+}
+
   return {
     signStudentInternal,
     callStudentPaperInternal,
     kickStudentPaperProcessing,
-    kickStudentPaperQueue
+    kickStudentPaperQueue,
+    fireStudentPaperInternal,
+    fireStudentPaperProcessing,
+    fireStudentPaperQueue
   }
 }
 

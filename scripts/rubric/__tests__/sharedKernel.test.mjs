@@ -386,7 +386,25 @@ test('方案 A · 在线页面心跳（paper.processing.tick）：员工通道 +
   assert.match(paper, /const PAPER_TICK_THROTTLE_CONFIG_ID = 'paper\.processing\.tick\.throttle'/, '节流存 app_config 一行（跨实例共享）')
   assert.match(tick, /readPaperTickLastAt\(\)/, '读共享节流时间')
   assert.match(tick, /writePaperTickLastAt\(now\)/, '写共享节流时间')
-  assert.match(tick, /kickStudentPaperQueue\(waitMs\)/, '复用现有内部签名通道与同一套 worker/租约')
+  assert.match(tick, /fireStudentPaperQueue\(1500\)/, '复用现有内部签名通道与同一套 worker/租约（background 发完即返回，不等整批跑完）')
+
+  // 交互请求不再同步等整批视觉识别（一页 15~40s）：api 侧统一走 fireStudentPaperInternal（带 background:true + grace 上限），
+  // student-api 收到 background 后立即回执、在常驻 HTTP 进程内继续处理；避免 api 请求被拖 40s+ 撞前端 48s 超时「点了没反应」。
+  const internalApi = read('functions/api/handlers/paper/internal.js')
+  assert.match(internalApi, /async function fireStudentPaperInternal\(action, payload, signMessage, graceMs\)/, 'api 侧提供 background 快速触发封装')
+  assert.match(internalApi, /Object\.assign\(\{ background: true \}, payload \|\| \{\}\)/, '快速触发带 background 标记')
+  assert.match(internalApi, /if \(first\.settled\) return first\.value[\s\S]{0,160}return \{ ok: true, started: true, queued: true/, 'grace 内未返回则回「已启动」占位')
+  assert.match(internalApi, /async function fireStudentPaperProcessing\(parentId, graceMs\)/, '快速触发单份处理封装')
+  assert.match(internalApi, /async function fireStudentPaperQueue\(graceMs\)/, '快速触发队列 worker 封装')
+  const internalStudent = read('functions/student-api/actions/paper/internal.js')
+  assert.match(internalStudent, /if \(payload\.background === true\) \{/, 'student-api kick/queue 支持 background 模式')
+  assert.match(internalStudent, /const bgResult = await runPaperBackgroundProcessing\(parentId, kickOptions\)/, 'background 模式下后台继续跑单份处理')
+  assert.match(internalStudent, /await runPaperQueueWorker\(\{ budgetMs: waitMs \}\)/, 'background 模式下后台继续跑队列 worker')
+  const submitHandlers = read('functions/api/handlers/paper/submission.js')
+  assert.match(submitHandlers, /fireStudentPaperProcessing\(parentId, 1200\)/, '整卷读取只把推进请求发出去（背景处理，不阻塞读取/轮询）')
+  assert.match(submitHandlers, /const retried = await fireStudentPaperInternal\(/, '重试/重新切分接口发完即返回')
+  const apiList = read('functions/api/handlers/submission.js')
+  assert.match(apiList, /payload: \{ ts: ts, sig: sig, wait_ms: budget, background: true \}/, '列表触发队列也走 background（不阻塞列表加载）')
   assert.match(tick, /waitMs = Math\.min\(Math\.max\(Number\(payload && payload\.wait_ms\) \|\| 12000, 5000\), 20000\)/, '单次推进 5–20 秒（默认 12 秒）')
   assert.match(paper, /handlePaperProcessingTick/, 'handler 从 createPaperHandlers（聚合壳）导出')
 

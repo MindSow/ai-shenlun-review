@@ -77,11 +77,28 @@ async function actionPaperProcessingKick(payload) {
   if (!parentId) return fail('BAD_ARGUMENT', '缺少 paper_submission_id')
   if (!paperInternalVerify(parentId, ts, sig)) return fail('FORBIDDEN', '内部处理签名无效或已过期')
   const waitMs = Math.min(Math.max(Number(payload.wait_ms) || 20000, 5000), 28000)
-  const result = await runPaperBackgroundProcessing(parentId, {
+  const kickOptions = {
     budgetMs: waitMs,
     resetAttempts: payload.reset_attempts === true,
     resplit: payload.resplit === true
-  })
+  }
+  // background：先回响应、处理在 student-api 进程内继续跑（HTTP 常驻服务，响应后进程仍在）。
+  // api 侧「删除切片并重切 / 重试 / 整卷读取 / 心跳」等交互请求用它，避免请求同步等整批视觉识别
+  // （一页 15~40s）被拖到 40s+，撞前端 48s 超时，页面看起来「没反应」。
+  if (payload.background === true) {
+    void (async function () {
+      try {
+        const bgResult = await runPaperBackgroundProcessing(parentId, kickOptions)
+        if (bgResult && bgResult.ok === true && bgResult.done !== true && Number(bgResult.pending) > 0) {
+          triggerPaperQueueWorker()
+        }
+      } catch (error) {
+        logInternalError('paper kick background', error)
+      }
+    })()
+    return ok({ submission_id: parentId, started: true, queued: true, background: true, done: false, pending: null })
+  }
+  const result = await runPaperBackgroundProcessing(parentId, kickOptions)
   // 到预算仍有待处理页：交给后台队列续跑（与提交后入队同一套队列 worker）
   if (result && result.ok === true && result.done !== true && Number(result.pending) > 0) {
     try {
@@ -102,6 +119,17 @@ async function actionPaperProcessingQueue(payload) {
   const sig = String(payload.sig || '')
   if (!paperInternalVerify('queue', ts, sig)) return fail('FORBIDDEN', '内部队列签名无效或已过期')
   const waitMs = Math.min(Math.max(Number(payload.wait_ms) || PAPER_QUEUE_BUDGET_MS, 5000), 28000)
+  // background：同 kick，先回响应、队列 worker 在进程内继续跑，调用方（心跳/列表）不被拖住
+  if (payload.background === true) {
+    void (async function () {
+      try {
+        await runPaperQueueWorker({ budgetMs: waitMs })
+      } catch (error) {
+        logInternalError('paper queue background', error)
+      }
+    })()
+    return ok({ started: true, queued: true, background: true, processed: 0, failed: 0, skipped: 0, pending: null, done: false })
+  }
   const result = await runPaperQueueWorker({ budgetMs: waitMs })
   return ok(Object.assign({}, result))
 }

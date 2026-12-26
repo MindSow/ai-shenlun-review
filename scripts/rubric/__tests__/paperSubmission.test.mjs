@@ -433,10 +433,11 @@ test('学员端 HTTP：整卷原件保留、旋转/裁剪更新、删除、按�
   const applySplitFn = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(applySplitFn, /PAPER_PAGE_ROLE_DERIVED/, '切分生成派生的题目切分页')
   assert.match(applySplitFn, /source_page_id: entry\.page_id/, '派生页记录来源整卷页')
-  assert.match(applySplitFn, /const splitCropOf = function \(crop\) \{[\s\S]{0,600}padVisionCrop\(crop, 0\.035\)/, '派生切片落库前外扩 3.5% 包含作答框边框')
+  assert.match(applySplitFn, /const splitCropOf = function \(crop, bounds\) \{[\s\S]{0,1200}padVisionCrop\(crop, 0\.035\)/, '派生切片落库前外扩 3.5% 包含作答框边框（带相邻题目边界 bounds）')
   assert.match(applySplitFn, /const extra = 0\.03/, '右/下额外再多扩 3% 余量')
-  assert.match(applySplitFn, /crop: splitCropOf\(entry\.crop\)/, '派生页保存按题裁切区域（含边框余量）')
-  assert.match(applySplitFn, /page_assignments: plan\.assignments\.map\(function \(item\) \{[\s\S]{0,160}crop: splitCropOf\(item\.crop\)/, '父提交保存页面归属（同样带边框余量）')
+  assert.match(applySplitFn, /crop: splitCropOf\(entry\.crop, padBounds\[entry\.order\]\)/, '派生页保存按题裁切区域（含边框余量，按相邻题边界夹紧）')
+  assert.match(applySplitFn, /crop: splitCropOf\(item\.crop, padBounds\[index\]\)/, '父提交保存页面归属（同样带边框余量，按相邻题边界夹紧）')
+  assert.match(applySplitFn, /paperAutoAssignLib\.neighbourPadBounds\(plan\.assignments, 0\.003\)/, '按同页相邻题目的 crop 计算外扩边界')
   assert.match(applySplitFn, /paper_submission_id: parentId/, '派生页保留父提交归属')
   assert.match(applySplitFn, /paperSubmissionLib\.PAPER_CHILD_MODE/, '生成逐题切分子提交')
   assert.match(applySplitFn, /discardPaperChildren\(db, submissions, parentId\)/, '重建切分前作废旧子提交')
@@ -626,9 +627,16 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(SERVER, /if \(result && result\.ok === true && result\.done !== true && Number\(result\.pending\) > 0\) \{[\s\S]{0,120}triggerPaperQueueWorker\(\)/, '到预算仍有待处理页时交给后台队列续跑')
   assert.match(read('src/lib/api.js'), /retryPaperProcessingIssue[\s\S]{0,200}timeoutMs: 48000/, '重试接口前端等待覆盖一页最坏处理时长')
   assert.match(read('src/lib/api.js'), /getPaperSubmissionForTeacher[\s\S]{0,160}timeoutMs: 48000/, '整卷批阅读取前端等待覆盖内部推进时长')
-  assert.match(bgRunSrc, /const missingNames = collective\.uncoveredQuestionIds\.map/, '未覆盖题目错误列出题号')
+  assert.match(bgRunSrc, /const uncoveredNames = uncoveredQuestionIds\.map/, '未覆盖题目记下题号（uncovered_question_nos）')
+  assert.match(bgRunSrc, /auto\.uncovered_question_ids = uncoveredQuestionIds[\s\S]{0,120}auto\.uncovered_question_nos = uncoveredNames/, '未识别到作答区域的题号写回 auto_processing 供页面提示')
+  assert.ok(!/后台未识别到部分题目的作答区域（' \+ collective\.uncoveredQuestionIds\.length[\s\S]{0,200}paperBgMarkFailed/.test(bgRunSrc), '个别题未识别到作答区域不再让整卷失败卡住（先按已识别题目切分并提示）')
   // 未覆盖题目的自动补救：只把缺失题目发给模型逐页补找，合并新切片后重算覆盖，不必等用户再次点击重试
-  assert.match(SERVER, /async function paperBgSupplementUncovered\(db, pagesTable, info, pages, uncoveredIds, runtime\)/, '提供未覆盖题目补救识别函数')
+  assert.match(SERVER, /async function paperBgSupplementUncovered\(db, pagesTable, info, pages, uncoveredIds, runtime, guard\)/, '提供未覆盖题目补救识别函数（带续租/预算守卫 guard）')
+  // 补救逐页调用视觉模型（单页最长 12s × 多页）：每次调用前续租并检查预算，
+  // 避免补救超过租约 45s 被别的轮询实例重复接管（表现为「已识别 5/5 但一直不出切片」）
+  assert.match(SERVER, /if \(guard && typeof guard\.touch === 'function'\) \{[\s\S]{0,160}await guard\.touch\(\)/, '补救调用模型前续租')
+  assert.match(SERVER, /touch: function \(\) \{[\s\S]{0,220}auto\.lease\.at = new Date\(\)\.toISOString\(\)/, '补救续租刷新 lease.at')
+  assert.match(API, /callStudentPaperInternal\(action, Object\.assign\(\{ background: true \}, payload \|\| \{\}\), signMessage, 28000\)/, 'background 触发给足单次后台处理预算（回执立即返回，不增加请求等待）')
   assert.match(SERVER, /missingIds\[String\(q\.question_id \|\| ''\)\]/, '补救只取尚未覆盖的题目')
   assert.match(SERVER, /requestAutoAnalyzeFromVision\(runtime, dataUrl, allPublished\)/, '补救改用完整题目清单重新识别（不给子集题单，避免每页都被判包含缺失题）')
   assert.match(SERVER, /if \(!isEssayLike\(q\) && list\.length > 1\) \{/, '非作文类缺失题多页候选只取一个来源页')
@@ -641,10 +649,11 @@ test('前端接口封装与学员整份提交：学员只上传提交，不出�
   assert.match(SERVER, /paperBgSupplementUncovered\([\s\S]{0,220}collective\.uncoveredQuestionIds,[\s\S]{0,120}runtime/, '未覆盖题目时自动执行补救识别')
   assert.match(SERVER, /collective = paperAutoAssignLib\.planAutoAssignments\(\{[\s\S]{0,400}modelResults: rebuilt/, '补救后重算覆盖结果')
   assert.match(SERVER, /Date\.now\(\) - startedAt < budgetMs \* 0\.5/, '补救识别受处理预算约束（时间不足则留给下次重试）')
-  assert.match(bgRunSrc, /后台未识别到部分题目的作答区域（' \+ collective\.uncoveredQuestionIds\.length \+ ' 题：'/, '失败原因带未识别题号')
+  assert.ok(!/后台未识别到部分题目的作答区域（' \+ collective\.uncoveredQuestionIds\.length/.test(bgRunSrc), '不再用「后台未识别到部分题目…」让整卷失败')
+  assert.match(bgRunSrc, /new Error\(uncoveredQuestionIds\.length \+ ' 题未识别到作答区域（' \+ uncoveredNames\.join\('、'\)/, '日志里记录未识别题号便于排查')
   const manualResetMatches = bgRunSrc.match(/paperBgResetAssignments\(db, pagesTable, pages, \{ resetOrientation: true \}\)/g) || []
-  const uncoveredResetMatches = bgRunSrc.match(/paperBgResetAssignments\(db, pagesTable, pages\)/g) || []
-  assert.ok(manualResetMatches.length >= 1 && uncoveredResetMatches.length >= 1, '手动重试 + 未覆盖失败后都会清空旧结果以便下次重新识别')
+  assert.ok(manualResetMatches.length >= 1, '手动重新切分会清空旧方向/归属结果以便重新识别')
+  assert.ok(!/paperBgResetAssignments\(db, pagesTable, pages\)\s*\n\s*await paperBgMarkFailed/.test(bgRunSrc), '未识别到个别题目时不再清空全部识别结果并判整卷失败（其余题目先切分，题号由页面提示）')
   const resetFn = fnSource('paperBgResetAssignments', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(resetFn, /const resetOrientation = opts\.resetOrientation === true/, '重置按需重判方向（手动重试开启）')
   assert.match(resetFn, /if \(resetOrientation\) \{[\s\S]{0,200}orientation_checked = false/, '手动重试同时重置方向检测记录')
@@ -932,7 +941,7 @@ test('整卷自动处理：可选去除边缘留白/桌面 + 旋转后裁切坐�
   assert.match(SERVER, /function padVisionCrop\(crop, ratio\)/, '模型 crop 微扩避免切掉笔迹')
   assert.match(SERVER, /transformedItems\.push\(\{ label: label, crop: rawItem\.crop \|\| null \}\)/, '自动识别保留原始 crop 供相邻块合并，不在合并前扩边')
   assert.match(SERVER, /padVisionCrop\(crop, 0\.035\)/, '落库切片统一外扩 3.5% 包含作答框边框')
-  assert.match(SERVER, /const extra = 0\.03[\s\S]{0,200}right = Math\.min\(1, x0 \+ w0 \+ 0\.035 \+ extra\)/, '落库切片右/下额外再多留 3%（右/底贴近照片边缘，避免显示不全）')
+  assert.match(SERVER, /const extra = 0\.03[\s\S]{0,260}right = Math\.min\(maxRight, x0 \+ w0 \+ 0\.035 \+ extra\)/, '落库切片右/下额外再多留 3%（不超过相邻题目边界 maxRight/maxBottom）')
   assert.match(autoAssignPrompt, /必须包含作答框边框/, '提示词要求 crop 包含完整作答框边框')
   assert.match(autoAssignPrompt, /不能只框框内文字而把边框切掉/, '提示词禁止只框文字切掉边框')
   assert.match(autoAssignPrompt, /右侧与底部要留足/, '提示词强调右侧/底部留足余量避免显示不全')
@@ -1023,6 +1032,22 @@ test('提交后自动归属：题号/标题/序号匹配、一图多题/多图�
   assert.deepEqual(multiCrops.items.filter((it) => it.label === '题目一').map((it) => it.crop.y), [0, 0.6])
   const invalidCrops = autoAssign.parseAutoAssignModelText('{"questions":[{"no":"题目一","crops":[{"x":2,"y":0,"width":0.5,"height":0.5}]}]}')
   assert.equal(invalidCrops.items.length, 0, 'crop 全部非法时跳过该题，不误按整页切')
+  // 提示词要求右侧/底部「到照片边缘或越过边框」，模型常给 x+width / y+height 略大于 1 的框：
+  // 过去 normalizeCrop 直接丢弃 → 该题像没识别到一样（整卷报「未识别到部分题目的作答区域（N 题：Q4）」）。
+  // 现在框体大部分在图内时夹回 [0,1]，真正跑到图外/过小才丢弃。
+  const edgeCrops = autoAssign.parseAutoAssignModelText(
+    JSON.stringify({ questions: [{ no: 'Q4', crops: [{ x: 0.04, y: 0.52, width: 0.99, height: 0.5 }] }] })
+  )
+  assert.equal(edgeCrops.items.length, 1, '略超出图片边缘的框不再被丢弃')
+  assert.deepEqual(edgeCrops.items[0].crop, { x: 0.04, y: 0.52, width: 0.96, height: 0.48 })
+  const negativeEdge = autoAssign.parseAutoAssignModelText(
+    JSON.stringify({ questions: [{ no: 'Q4', crops: [{ x: -0.03, y: 0.1, width: 1.03, height: 0.4 }] }] })
+  )
+  assert.deepEqual(negativeEdge.items[0].crop, { x: 0, y: 0.1, width: 1, height: 0.4 }, '左侧略越界同样夹回图内')
+  const farOut = autoAssign.parseAutoAssignModelText('{"questions":[{"no":"题目一","crops":[{"x":1.2,"y":0,"width":0.5,"height":0.5}]}]}')
+  assert.equal(farOut.items.length, 0, '大半在图外的框仍丢弃（不误当整页/边缘切）')
+  assert.equal(autoAssign.normalizeModelCrop({ x: 0, y: 0, width: 0.01, height: 0.5 }), null, '过小的框仍丢弃')
+  assert.equal(autoAssign.normalizeModelCrop({ x: 'abc', y: 0, width: 0.5, height: 0.5 }), null, '非数字坐标仍丢弃')
 
   const prompt = autoAssign.buildAutoAssignPrompt(questions)
   assert.match(prompt, /题目清单/)
@@ -1448,6 +1473,14 @@ test('后台批阅只展示裁切后的切片图并支持点击预览（切片�
   const viewSrc = read('src/features/submission/paperSubmissionView.js')
   assert.match(viewSrc, /const hasSa = Number\.isFinite\(sa\) && sa > 0/, '比较器支持 slice_order')
   assert.match(viewSrc, /if \(hasSa && hasSb && sa !== sb\) return sa - sb/, '手动顺序优先于页号/坐标推断')
+  // 只有手动调过顺序（paper.slice.reorder 会写 slice_order_at）才按 slice_order；自动切分写入的序号不参与排序，
+  // 避免序号与来源整卷页号相反时跨页题两页永远颠倒（整卷第 1 页的切片被排到第 2 页）
+  assert.match(viewSrc, /if \(left\.slice_order_at && right\.slice_order_at\) \{/, 'slice_order 仅在两边都带手动调整标记时生效')
+  // 派生切片写入数据库前按来源整卷页号重新排序编号（不信任上游传入顺序）
+  const splitOrderSrc = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
+  assert.match(splitOrderSrc, /const groupPages = group\.pages\.slice\(\)\.sort\(function \(x, y\) \{\s*\n\s*const ox = sourceOrderKey\(x\)/, '派生切片按来源整卷页号排序后再编号')
+  assert.match(splitOrderSrc, /slice_order: i \+ 1,[\s\S]{0,400}source_page_no: Number\(sourceData\.page_no\)/, 'slice_order 与来源页号同源（整卷第 1 页在前）')
+  assert.ok(!/for \(let i = 0; i < group\.pages\.length; i \+= 1\)/.test(splitOrderSrc), '不再直接按来源传入顺序创建派生页')
   assert.match(read('src/lib/api.js'), /export const reorderPaperSlices = \(submissionId, pageIds\) =>[\s\S]{0,200}'paper\.slice\.reorder'/, '前端封装切片排序接口')
   assert.match(teacher, / async function handleMoveSlice\(childSubmissionId, pages, pageIndex, delta\)/, '整卷批阅提供切片移动处理')
   assert.match(teacher, /await reorderPaperSlices\(childSubmissionId, ids\)/, '移动后调用排序接口')
@@ -1472,8 +1505,9 @@ test('重试重新转正且不重复裁边；多块补救不跨题误配；相�
   assert.match(SERVER, /const trimOptions = legacyProcessed[\s\S]{0,160}maxTrimRatio: 0, minContentRatio: 1/, '历史记录重试转正时禁用再次裁边')
   assert.match(SERVER, /orientation_checked = false[\s\S]{0,400}orientation_source = ''[\s\S]{0,220}auto_rotate = 0/, '手动重试清空旧方向判定结果')
   const resetOrientationCall = bgRunSrc.indexOf('resetOrientation: true')
-  const uncoveredReset = bgRunSrc.indexOf('paperBgResetAssignments(db, pagesTable, pages)\n      await paperBgMarkFailed')
-  assert.ok(resetOrientationCall > 0 && uncoveredReset > 0, '手动重试重置方向，未覆盖自动重跑仅重置归属保留方向')
+  assert.ok(resetOrientationCall > 0, '手动重新切分重置方向')
+  assert.match(bgRunSrc, /const uncoveredQuestionIds = collective\.uncoveredQuestionIds\.slice\(\)/, '补救后仍未识别的题目单独记录，不再重置/判失败')
+  assert.ok(!/collective\.uncoveredQuestionIds\.length > 0\) \{\s*\n\s*const missingNames/.test(bgRunSrc), '未识别到作答区域不再整卷失败（改由页面提示）')
   // 重试旋转不裁边的实际行为：重试传 trim 0 选项应保持尺寸
   const dataUrl = 'data:image/jpeg;base64,' + Buffer.from(require('jpeg-js').encode({ data: Buffer.alloc(40 * 30 * 4, 200), width: 40, height: 30 }, 80).data).toString('base64')
   const again = orientation.rotateAndTrimJpegDataUrl(dataUrl, 180, { trim: { maxTrimRatio: 0, minContentRatio: 1 } })
@@ -1587,7 +1621,30 @@ test('切片顺序：同一题跨页按整卷页号（非上传序号）升序�
   const viewSrc = read('src/features/submission/paperSubmissionView.js')
   assert.match(viewSrc, /export function compareAnswerPages\(a, b\)/, '导出统一作答页阅读顺序比较器')
   // 比较器行为：来源页号优先、同页上下/左右、稳定回退
-  assert.ok(typeof (await import('../../../src/features/submission/paperSubmissionView.js')).compareAnswerPages === 'function', '比较器具名导出')
+  const { compareAnswerPages } = await import('../../../src/features/submission/paperSubmissionView.js')
+  assert.ok(typeof compareAnswerPages === 'function', '比较器具名导出')
+  // 自动切分（无 slice_order_at）：即使历史数据里 slice_order 与来源页号相反，也按来源整卷页号排序 → 整卷第 1 页在前
+  const autoPair = [
+    { id: 'slice-from-page-2', page_no: 1, slice_order: 1, source_page_no: 2, crop: { x: 0.04, y: 0.02, width: 0.9, height: 0.3 } },
+    { id: 'slice-from-page-1', page_no: 2, slice_order: 2, source_page_no: 1, crop: { x: 0.04, y: 0.7, width: 0.9, height: 0.28 } }
+  ]
+  autoPair.sort(compareAnswerPages)
+  assert.deepEqual(autoPair.map((p) => p.id), ['slice-from-page-1', 'slice-from-page-2'], '自动切片按来源整卷页号：整卷第 1 页的切片排第一（不再被自动 slice_order 带反）')
+  // 手动调过顺序（paper.slice.reorder 写 slice_order_at）：按老师/管理员调好的 slice_order
+  const manualPair = [
+    { id: 'second', page_no: 1, slice_order: 2, slice_order_at: '2026-12-26T06:00:00.000Z', source_page_no: 1 },
+    { id: 'first', page_no: 2, slice_order: 1, slice_order_at: '2026-12-26T06:00:00.000Z', source_page_no: 2 }
+  ]
+  manualPair.sort(compareAnswerPages)
+  assert.deepEqual(manualPair.map((p) => p.id), ['first', 'second'], '手动调整过的顺序优先（带 slice_order_at 时）')
+  // 同页多块：无手动标记时按 y 从上到下，纵向重叠按 x 从左到右
+  const samePage = [
+    { id: 'right', slice_order: 1, source_page_no: 1, crop: { x: 0.52, y: 0.2, width: 0.46, height: 0.5 } },
+    { id: 'left', slice_order: 2, source_page_no: 1, crop: { x: 0.02, y: 0.2, width: 0.46, height: 0.5 } },
+    { id: 'top', slice_order: 3, source_page_no: 1, crop: { x: 0.04, y: 0.02, width: 0.9, height: 0.1 } }
+  ]
+  samePage.sort(compareAnswerPages)
+  assert.deepEqual(samePage.map((p) => p.id), ['top', 'left', 'right'], '同页多块按从上到下、从左到右（不被自动序号干扰）')
   assert.match(viewSrc, /const src = Number\(page\.source_page_no\)/, '比较器优先来源整卷页号（修复历史倒序记录展示）')
   const planSrc = read('shared/backend/submission/paperSubmission.js')
   assert.match(planSrc, /const pageOrderOf = function \(row, index\) \{[\s\S]{0,260}Number\(d\.page_no\)/, '切片排序以来源页 page_no 优先')
@@ -1638,16 +1695,76 @@ test('切片外扩与边框提示（服务端行为）：padVisionCrop 3.5% 外�
   assert.equal(raw.assignments.length, 2, '两块分开的作答框保持两个切片，不因外扩合并')
   const splitSource = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitSource, /padVisionCrop\(crop, 0\.035\)/, '落库切片外扩 3.5% 以包含边框与边缘笔迹')
-  assert.match(splitSource, /crop: splitCropOf\(entry\.crop\)/, '派生页使用扩边后的 crop')
-  assert.match(splitSource, /crop: splitCropOf\(item\.crop\)/, '父提交 page_assignments 同步使用扩边后的 crop')
+  assert.match(splitSource, /crop: splitCropOf\(entry\.crop, padBounds\[entry\.order\]\)/, '派生页使用按相邻题边界夹紧后的扩边 crop')
+  assert.match(splitSource, /crop: splitCropOf\(item\.crop, padBounds\[index\]\)/, '父提交 page_assignments 同步使用扩边后的 crop')
   // 右/下额外扩边：给定位于照片右边缘附近的作答区，splitCropOf 的右/下边界应大于左/上扩边量，且不越界
   const splitSrc2 = fnSource('applyPaperSplit', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(splitSrc2, /const extra = 0\.03/, '右/下额外 3% 余量')
-  assert.match(splitSrc2, /Math\.min\(1, x0 \+ w0 \+ 0\.035 \+ extra\)/, '右侧边界额外外扩并夹紧 1')
-  assert.match(splitSrc2, /Math\.min\(1, y0 \+ h0 \+ 0\.035 \+ extra\)/, '底部边界额外外扩并夹紧 1')
+  assert.match(splitSrc2, /Math\.min\(maxRight, x0 \+ w0 \+ 0\.035 \+ extra\)/, '右侧边界额外外扩并夹紧相邻题边界')
+  assert.match(splitSrc2, /Math\.min\(maxBottom, y0 \+ h0 \+ 0\.035 \+ extra\)/, '底部边界额外外扩并夹紧相邻题边界')
+  assert.match(splitSrc2, /const maxBottom = lim && Number\.isFinite\(Number\(lim\.bottom\)\) \? Math\.min\(1, Number\(lim\.bottom\)\) : 1/, '无相邻题时底部边界仍夹紧在图片 1 以内')
   const padSrc = fnSource('padVisionCrop', ['functions/student-api/actions', 'functions/student-api'])
   assert.match(padSrc, /const left = Math\.max\(0, x0 - pad\)/, '外扩不越左/上边界')
   assert.match(padSrc, /const right = Math\.min\(1, x0 \+ w0 \+ pad\)/, '外扩不越右/下边界')
+})
+
+test('切片范围不过界：模型底边画进下一题时整段回剪归下一题；落库外扩遇相邻题不再越界', () => {
+  const autoAssign = require('../../../functions/student-api/lib/shared/backend/imaging/paperAutoAssign.js')
+  const questions = [
+    { question_id: 'q1', question_no: 'Q2', title: '第二题' },
+    { question_id: 'q2', question_no: 'Q3', title: '第三题' },
+    { question_id: 'q3', question_no: 'Q4', title: '第四题' }
+  ]
+  // 模型把每题底边都画进下一题（如 Q2 底 0.30、Q3 顶 0.20）：旧逻辑按重叠区中点切开，
+  // 上一题仍带回下一题标题栏与前半段作答；现在整段重叠归下一题（上一题底 = 下一题顶 - 0.004）。
+  const plan = autoAssign.planAutoAssignments({
+    pages: [{ id: 'p1' }],
+    questions,
+    modelResults: { p1: { rotate: 0, confidence: 0.9, items: [
+      { label: 'Q2', crop: { x: 0.04, y: 0.02, width: 0.9, height: 0.28 } },
+      { label: 'Q3', crop: { x: 0.04, y: 0.20, width: 0.9, height: 0.30 } },
+      { label: 'Q4', crop: { x: 0.04, y: 0.42, width: 0.9, height: 0.50 } }
+    ] } }
+  })
+  const a = plan.assignments.find((x) => x.question_id === 'q1')
+  const b = plan.assignments.find((x) => x.question_id === 'q2')
+  const c = plan.assignments.find((x) => x.question_id === 'q3')
+  assert.ok(Math.abs((a.crop.y + a.crop.height) - (b.crop.y - 0.004)) < 1e-6, '上一题底边回剪到下一题顶边前（不再占重叠区）')
+  assert.ok(Math.abs((b.crop.y + b.crop.height) - (c.crop.y - 0.004)) < 1e-6, '多题连环重叠逐对回剪')
+  assert.equal(b.crop.y, 0.20, '下一题顶边不动、区域完整保留')
+  // 同页不同题：上下相邻时上下留边不越界；并排时左右留边不越界；同题多块互不限制
+  const bounds = autoAssign.neighbourPadBounds(plan.assignments, 0.003)
+  assert.ok(Math.abs(bounds[0].bottom - (b.crop.y - 0.003)) < 1e-6, '上一题底部外扩边界 = 下一题顶 - 间隙')
+  assert.ok(Math.abs(bounds[1].top - (a.crop.y + a.crop.height + 0.003)) < 1e-6, '下一题顶部外扩边界 = 上一题底 + 间隙')
+  assert.ok(Math.abs(bounds[1].bottom - (c.crop.y - 0.003)) < 1e-6)
+  assert.equal(bounds[2].bottom, 1, '最后一题可外扩到图片底边')
+  const sideBySide = autoAssign.neighbourPadBounds([
+    { page_id: 'p1', question_id: 'q1', crop: { x: 0.02, y: 0.1, width: 0.45, height: 0.3 } },
+    { page_id: 'p1', question_id: 'q2', crop: { x: 0.51, y: 0.1, width: 0.45, height: 0.3 } }
+  ], 0.003)
+  assert.ok(Math.abs(sideBySide[0].right - (0.51 - 0.003)) < 1e-6, '左右并排：右扩不进入相邻题')
+  assert.ok(Math.abs(sideBySide[1].left - (0.47 + 0.003)) < 1e-6, '左右并排：左扩不进入相邻题')
+  assert.equal(sideBySide[0].bottom, 1, '并排时纵向仍可自由外扩（不互相限制）')
+  const sameQuestion = autoAssign.neighbourPadBounds([
+    { page_id: 'p1', question_id: 'q1', crop: { x: 0.1, y: 0.1, width: 0.8, height: 0.2 } },
+    { page_id: 'p1', question_id: 'q1', crop: { x: 0.1, y: 0.4, width: 0.8, height: 0.2 } }
+  ], 0.003)
+  assert.equal(sameQuestion[0].bottom, 1, '同题两块之间不设外扩边界（不会把同题内容夹掉）')
+  // 用落库外扩的同一公式验证：外扩后上一题切片底边不超过下一题切片顶边，不再把下一题标题/作答带进上一题
+  const padSplit = (crop, lim) => {
+    const extra = 0.03
+    const left = Math.max(lim.left, Math.max(0, crop.x - 0.035))
+    const top = Math.max(lim.top, Math.max(0, crop.y - 0.035))
+    const right = Math.min(lim.right, crop.x + crop.width + 0.035 + extra)
+    const bottom = Math.min(lim.bottom, crop.y + crop.height + 0.035 + extra)
+    return { y: top, width: Math.min(Math.max(0.02, right - left), 1 - left), height: Math.min(Math.max(0.02, bottom - top), 1 - top) }
+  }
+  const splitA = padSplit(a.crop, bounds[0])
+  const splitB = padSplit(b.crop, bounds[1])
+  assert.ok(splitA.y + splitA.height <= splitB.y + 1e-6, '外扩后上一题切片底边不超过下一题切片顶边')
+  assert.ok(splitB.y - (splitA.y + splitA.height) <= 0.006, '相邻两题切片之间只留极小间隙，不留重叠')
+  assert.ok(splitA.height >= a.crop.height && splitB.height >= b.crop.height, '外扩不会把原题区域变小')
+  assert.ok(splitB.y <= b.crop.y && splitB.y + splitB.height >= b.crop.y + b.crop.height, '下一题原区域完整保留')
 })
 
 test('管理员清理切片与 OCR 文字：只删除切片/派生页/审核并清空 OCR 文本，保留整卷提交与原始图片并自动重切（仅管理员）', () => {
@@ -1670,7 +1787,7 @@ test('管理员清理切片与 OCR 文字：只删除切片/派生页/审核并�
   assert.match(deleteFn, /state: 'queued_initial'/, '父提交回到待后台处理状态')
   assert.match(deleteFn, /auto_processing: \{[\s\S]{0,200}status: 'queued'[\s\S]{0,200}attempts: 0/, '重置后台处理状态与尝试次数')
   assert.match(deleteFn, /delete next\.is_deleted/, '父提交保持未删除')
-  assert.match(deleteFn, /callStudentPaperInternal\([\s\S]{0,160}'paper\.processing\.kick'[\s\S]{0,160}reset_attempts: true, resplit: true/, '清理后立即触发后台按新规则重新切分')
+  assert.match(deleteFn, /fireStudentPaperInternal\([\s\S]{0,160}'paper\.processing\.kick'[\s\S]{0,160}reset_attempts: true, resplit: true/, '清理后立即触发后台按新规则重新切分（发完即返回，不等整批识别跑完）')
   assert.match(deleteFn, /kept_source_pages: sourceCount/, '返回保留的原图页数')
   assert.match(deleteFn, /cleared_slices: true/, '返回已清理切片标记')
   assert.match(deleteFn, /writeAudit\(actor, 'paper\.submission\.delete'/, '清理切片写审计')
@@ -1751,13 +1868,14 @@ test('重新切分成功/失败有明确提示：自动轮询到完成弹成功�
   assert.ok(/import \{[^}]*\bmessage\b[^}]*\} from 'antd'/.test(teacher) || /from '\.\.\/\.\.\/lib\/uiFeedback\.js'/.test(teacher), '引入操作结果提示（antd message 或统一反馈桥）')
   assert.match(teacher, /const resplitWatchRef = useRef\(false\)/, '记录是否正在等待重新切分结果')
   assert.match(teacher, /const notifyResplitState = useCallback\(\(data\) => \{/, '提供重新切分状态提示函数')
-  assert.match(teacher, /if \(parentData\.split_done === true\) \{[\s\S]{0,260}resplitWatchRef\.current = false[\s\S]{0,260}重新切分完成[\s\S]{0,140}已生成 \$\{count\} 题切片/, '切分完成提示生成题切片数（重试时提示后台处理完成）')
+  assert.match(teacher, /if \(parentData\.split_done === true\) \{[\s\S]{0,1000}const mode = resplitWatchRef\.current[\s\S]{0,120}resplitWatchRef\.current = false[\s\S]{0,600}重新切分完成[\s\S]{0,140}已生成 \$\{count\} 题切片/, '切分完成提示生成题切片数（重试时提示后台处理完成；先记下 mode 再清标记）')
+  assert.match(teacher, /uncoveredNos\.length > 0 \? `（\$\{uncoveredNos\.join\('、'\)\} 未识别到作答区域，未生成切片）` : ''/, '完成提示里说明哪些题没识别到作答区域')
   assert.match(teacher, /(?:message\.success|notifySuccess)\(text\)/, '切分完成用 success 提示')
   assert.match(teacher, /String\(processingInfo\.status \|\| ''\) === 'failed'[\s\S]{0,320}重新切分失败[\s\S]{0,160}(?:message\.error|notifyError)\(text\)/, '切分失败提示原因并用 error 弹窗')
-  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,120}await resplitPaperSubmission\(submissionId\)/, '开始重新切分时先开启结果监听再调用接口')
-  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,260}await deletePaperSubmission\(submissionId\)[\s\S]{0,320}(?:message\.info|notifyInfo)\('已清理切片并开始重新切分，完成后会自动提示新切片结果…'\)/, '清理切片后同样开启监听并提示将自动通知')
+  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,420}await resplitPaperSubmission\(submissionId\)/, '开始重新切分时先开启结果监听再调用接口')
+  assert.match(teacher, /resplitWatchRef\.current = 'resplit'[\s\S]{0,500}await deletePaperSubmission\(submissionId\)[\s\S]{0,320}(?:message\.info|notifyInfo)\('已清理切片并开始重新切分，完成后会自动提示新切片结果…'\)/, '清理切片后同样开启监听并提示将自动通知')
   assert.match(teacher, /已清理切片与 OCR 识别文字，保留原始提交图片，正在按新规则重新切分…（切分完成后会自动提示）/, '清理切片横幅说明完成后会提示')
-  assert.match(teacher, /resplitWatchRef\.current = 'retry'[\s\S]{0,120}await retryPaperProcessingIssue\(submissionId\)/, '重试后台处理同样开启完成提示')
+  assert.match(teacher, /resplitWatchRef\.current = 'retry'[\s\S]{0,420}await retryPaperProcessingIssue\(submissionId\)/, '重试后台处理同样开启完成提示')
   assert.match(teacher, /(?:message\.info|notifyInfo)\('已重新启动后台处理，完成后会自动提示切片结果…'\)/, '重试后台处理立即给 info 提示')
   assert.match(teacher, /(?:message\.info|notifyInfo)\('已开始重新切分，完成后会自动提示新切片结果…'\)/, '开始重新切分立即给 info 提示')
   assert.match(teacher, /(?:message\.info|notifyInfo)[\s\S]{0,260}setRetryNotice\(\{ tone: 'info', text: '已开始重新切分（重新判方向\/转正并识别题目与裁切），页面每几秒自动刷新；切分成功后会自动提示' \}\)/, '页内横幅同步显示切分中与将自动提示')
@@ -1816,7 +1934,7 @@ test('管理员恢复旧版误删的整卷提交：找回父提交与来源原�
   assert.match(restoreFn, /q\.eq\('data->>submission_id', parentId\)/, '读取该整卷下的来源页面')
   assert.match(restoreFn, /pd\.deleted_reason === 'admin_delete_paper_submission' && pd\.page_role !== paperSubmissionLib\.PAPER_PAGE_ROLE_DERIVED/, '只恢复来源原图页，派生切片继续作废')
   assert.match(restoreFn, /clearDeleted\('submission_pages', page\.id\)/, '清空来源原图页软删标记')
-  assert.match(restoreFn, /callStudentPaperInternal\([\s\S]{0,200}'paper\.processing\.kick'[\s\S]{0,200}reset_attempts: true, resplit: true/, '恢复后立即触发后台重新判方向并切分')
+  assert.match(restoreFn, /fireStudentPaperInternal\([\s\S]{0,200}'paper\.processing\.kick'[\s\S]{0,200}reset_attempts: true, resplit: true/, '恢复后立即触发后台重新判方向并切分（发完即返回）')
   assert.match(restoreFn, /writeAudit\(actor, 'paper\.submission\.restore'/, '恢复操作写审计')
   assert.match(restoreFn, /restored_total: restored\.length, restored_pages: restoredPages/, '返回恢复统计')
   const idx = read('functions/api/index.js')
@@ -1853,7 +1971,22 @@ test('后台队列候选扫描不再被历史已完成整卷挤出：按 id 游�
   const teacher = read('src/pages/teacher/TeacherPaperReview.jsx')
   assert.match(teacher, /const paperPending = Boolean\([\s\S]{0,200}parent\.split_done !== true[\s\S]{0,80}!processingFailed/, '整卷未切分且未失败时识别为处理中')
   assert.match(teacher, /useEffect\(\(\) => \{[\s\S]{0,400}getPaperSubmissionForTeacher\(submissionId\)[\s\S]{0,300}schedule\(\)[\s\S]{0,80}\}, 4000\)/, '整卷批阅页每 4 秒自动轮询待切分记录')
-  assert.match(teacher, /if \(!signedIn \|\| !submissionId \|\| !paperPending\) return undefined/, '未切分完成才轮询；失败后停止等待手动重试')
+  assert.match(teacher, /if \(!signedIn \|\| !submissionId \|\| !\(paperPending \|\| waitingReset\)\) return undefined/, '未切分完成或等待后端重置时轮询；失败后停止等待手动重试')
+  // 点击「重新切分/清理切片」后立即刷新到的可能还是旧的 split_done=true 数据：
+  // 必须等看到后端把 split_done 置回 false（resetSeenRef）才允许按完成提示，否则误报「重新切分完成」并停止轮询，页面看起来卡住
+  assert.match(teacher, /const resetSeenRef = useRef\(false\)/, '记录是否已看到后端重置 split_done')
+  assert.match(teacher, /if \(!resetSeenRef\.current\) \{[\s\S]{0,700}resetWaitsRef\.current \+= 1[\s\S]{0,900}return/, '未看到后端重置前不报完成、继续轮询')
+  assert.match(teacher, /if \(parentData\.split_done !== true\) \{[\s\S]{0,160}resetSeenRef\.current = true/, '看到 split_done=false 后标记已重置')
+  assert.match(teacher, /resetSeenRef\.current = false\s*\n\s*resetWaitsRef\.current = 0\s*\n\s*setWaitingReset\(true\)/, '重新切分/清理切片开始时进入等待重置状态')
+  assert.match(teacher, /waitingReset && !paperPending \? \([\s\S]{0,260}正在启动后台重新切分…/, '等待重置期间显示「正在启动后台重新切分…」而不是空白或旧切片')
+  assert.match(teacher, /resetWaitsRef\.current > 18[\s\S]{0,260}后台还没有开始重新切分/, '超时未重置明确提示再点一次，不无限等待')
+  assert.match(teacher, /正在后台切分整卷…/, '处理中显示「正在后台切分整卷」进度提示（不再是点了没反应）')
+  assert.match(teacher, /const pendingDonePages = Number\(processing\.done_pages\) \|\| 0/, '进度提示显示已识别页数')
+  assert.match(teacher, /const pendingTotalPages = Number\(processing\.total_pages\) \|\| Number\(parent && parent\.page_count\) \|\| 0/, '进度提示显示总页数')
+  // 个别题未识别到作答区域：不再整卷失败卡住，页面用黄色提示列出题号，其余题照常显示切片
+  assert.match(teacher, /const uncoveredNos = parent && parent\.split_done === true && Array\.isArray\(processing\.uncovered_question_nos\)/, '读取后端记录的未识别题号')
+  assert.match(teacher, /message=\{`有 \$\{uncoveredNos\.length\} 题未识别到作答区域（\$\{uncoveredNos\.join\('、'\)\}），这些题没有生成切片`\}/, '页面提示哪些题没有生成切片')
+  assert.match(teacher, /其余题目已按识别结果正常切分，可以先批阅/, '提示其余题目可先批阅')
 })
 
 test('待处理队列只装活动任务：完成/失败到上限即离开队列，提交/重切/重试/恢复重新入队', () => {
@@ -2086,7 +2219,9 @@ test('切图准确性校验层：输出前二次视觉校对 + 校对结果合�
   assert.match(server, /const oversizedCrop = proposedItems\.some\(function \(item\) \{[\s\S]{0,400}h >= 0\.5 \|\| area >= 0\.5/, '单块过大（疑似并题/切多）也触发校对')
   assert.match(server, /const mergedItems = paperAutoAssignLib\.mergeVerifiedAssignItems\(proposedItems, verified\.items, publishedQuestions\)/, '校对结果按题合并')
   assert.match(server, /let verifyApplied = false[\s\S]{0,1800}verifyApplied = true/, '记录是否成功校对')
-  assert.match(server, /auto_assign_verified: Boolean\(result && result\.verifyApplied\)/, '页面记录 auto_assign_verified')
+  assert.match(server, /preparedById\[pageId\] = \{\s*\n\s*page: page,\s*\n\s*data: nextData,[\s\S]{0,220}verifyApplied: Boolean\(result && result\.verifyApplied\)/, '准备结果记录是否成功校对（第一遍循环 result 在作用域内，存入 preparedById）')
+  assert.match(server, /auto_assign_verified: Boolean\(prep\.verifyApplied\),\s*\n\s*auto_assign_verified_at: prep\.verifyApplied \? at : null/, '写回循环用 prep.verifyApplied（该循环没有 result / verifyApplied 变量）')
+  assert.ok(!/auto_assign_verified: Boolean\(result && result\.verifyApplied\)/.test(server), '写回循环不得引用未定义的 result（曾导致「第 1 页：result is not defined」）')
   assert.match(server, /auto_assign_verified: false,\s*\n\s*auto_assign_verified_at: null/, '重置识别时清空校对标记')
   assert.match(server, /try \{[\s\S]{0,600}timeout: 'AUTO_VERIFY_TIMEOUT'[\s\S]{0,500}\} catch \(error\) \{\s*\n\s*return null/, '校对失败/超时返回 null 沿用初版，不阻断')
 })

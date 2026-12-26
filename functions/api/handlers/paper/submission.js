@@ -59,7 +59,15 @@ function createSubmissionHandlers(deps, siblings) {
     visibleClassIdsFor,
     writeAudit,
   } = deps || {}
-  const { callStudentPaperInternal, kickStudentPaperProcessing, kickStudentPaperQueue, syncPaperParentRollup } = siblings || {}
+  const {
+    callStudentPaperInternal,
+    fireStudentPaperInternal,
+    fireStudentPaperProcessing,
+    fireStudentPaperQueue,
+    kickStudentPaperProcessing,
+    kickStudentPaperQueue,
+    syncPaperParentRollup
+  } = siblings || {}
 
 
 async function handlePaperSubmissionGet(payload) {
@@ -92,19 +100,17 @@ async function handlePaperSubmissionGet(payload) {
   }
 
   // 老师/管理员查看整卷提交时，若后台处理尚未完成（学员关闭页面/函数中断导致停在处理中），
-  // 由服务端代为推进一段（最多约 12 秒）；推进完成后本次读取即可看到切片。
+  // 由服务端把推进请求发出去（background，不等整批识别跑完）：整卷读取与页面轮询不再被
+  // 一页 15~40s 的视觉调用拖住；处理进度与结果由下次轮询/心跳自然带出。
   if (
     parentId === row.id &&
     String(parentData.state || '') === 'queued_initial' &&
     parentData.split_done !== true &&
     parentData.is_deleted !== true
   ) {
-    const kicked = await kickStudentPaperProcessing(parentId, 10000).catch(function () {
+    await fireStudentPaperProcessing(parentId, 1200).catch(function () {
       return null
     })
-    if (kicked && kicked.done !== true && !kicked.ok) {
-      // 推进失败（例如未配置视觉模型）：不阻断读取，失败原因已写回父提交 auto_processing
-    }
   }
 
   const paperRow = paperId
@@ -476,12 +482,13 @@ async function handlePaperSubmissionDelete(payload) {
   if (!resetParent || resetParent.ok === false) {
     return fail('PAPER_DELETE_FAILED', '重置整卷切分状态失败，请重试', { submission_id: parentId })
   }
-  // 立即触发后台重新切分（不删除原图；只重新判方向/识别题目并切分）
-  const reprocess = await callStudentPaperInternal(
+  // 触发后台重新切分（不删除原图；只重新判方向/识别题目并切分）：
+  // 发完即返回（background），不等整批视觉识别跑完，避免「删除切片并重切」按钮卡 40s+ 或前端超时。
+  const reprocess = await fireStudentPaperInternal(
     'paper.processing.kick',
     { paper_submission_id: parentId, reset_attempts: true, resplit: true },
     parentId,
-    12000
+    2000
   ).catch(function () {
     return null
   })
@@ -627,11 +634,11 @@ async function handlePaperSubmissionRestore(payload) {
         }
       }
     }
-    const reprocess = await callStudentPaperInternal(
+    const reprocess = await fireStudentPaperInternal(
       'paper.processing.kick',
       { paper_submission_id: parentId, reset_attempts: true, resplit: true },
       parentId,
-      12000
+      2000
     ).catch(function () {
       return null
     })
@@ -747,12 +754,12 @@ async function handlePaperProcessingTick(payload) {
       elapsed_ms: Date.now() - startedAt
     })
   }
-  // 3. 写入节流时间戳后推进一段（不阻塞失败：失败如实返回）
+  // 3. 写入节流时间戳后触发一段队列（background：发完即返回，不等整批跑完，心跳请求不再被拖住）
   await writePaperTickLastAt(now)
   const waitMs = Math.min(Math.max(Number(payload && payload.wait_ms) || 12000, 5000), 20000)
   let result = null
   try {
-    result = await kickStudentPaperQueue(waitMs)
+    result = await fireStudentPaperQueue(1500)
   } catch (error) {
     result = null
   }
@@ -812,11 +819,12 @@ async function handlePaperProcessingRetry(payload) {
   const classId = asString(d.class_id, '').trim()
   const scopeErr = await teacherClassScopeError(actor, role, classId)
   if (scopeErr) return fail(scopeErr.code, scopeErr.message, scopeErr.detail)
-  const retried = await callStudentPaperInternal(
+  // 发完即返回（background）：重试/重新切分接口不再等整批视觉识别，页面立即进入「正在后台处理」提示。
+  const retried = await fireStudentPaperInternal(
     'paper.processing.kick',
     { paper_submission_id: submissionId, reset_attempts: true, resplit: resplit },
     submissionId,
-    12000
+    2000
   )
   if (!retried) {
     return fail('PAPER_RETRY_FAILED', '无法连接后台处理服务，请稍后重试', { submission_id: submissionId })

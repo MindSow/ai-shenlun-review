@@ -48,26 +48,33 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
   const parentId = parentRow.id
   // 切片落库前向四周外扩 3.5%，右/下再多留 3%（贴近照片边缘的右侧/底部最易显示不全）：
   // 把作答框的印刷边框和边缘笔迹完整包含进来；同一题相邻/重叠的原始 crop 已在 planAutoAssignments 阶段合并，不会因扩边被并成一块。
-  const splitCropOf = function (crop) {
+  // bounds（来自 neighbourPadBounds）：同一页不同题目相邻处的留边边界——往空白方向照常外扩，
+  // 朝向相邻题目的方向不外扩（避免把下一题「第X题」标题栏/作答框开头带进上一题切片，看起来范围过大）。
+  const splitCropOf = function (crop, bounds) {
     if (!crop || typeof crop !== 'object') return null
-    // 切片外扩：常规向四周扩 3.5%，右/下再多留一点余量（照片右侧/底部最常贴近作答框与照片边缘），
-    // 同时保留左/上 3.5%，避免再出现「右侧显示不全/边框被切掉」。
     const base = padVisionCrop(crop, 0.035) || crop
     const x0 = Number(crop.x)
     const y0 = Number(crop.y)
     const w0 = Number(crop.width)
     const h0 = Number(crop.height)
     if (![x0, y0, w0, h0].every(function (v) { return Number.isFinite(v) })) return base
+    const lim = bounds && typeof bounds === 'object' ? bounds : null
+    const minLeft = lim && Number.isFinite(Number(lim.left)) ? Math.max(0, Number(lim.left)) : 0
+    const minTop = lim && Number.isFinite(Number(lim.top)) ? Math.max(0, Number(lim.top)) : 0
+    const maxRight = lim && Number.isFinite(Number(lim.right)) ? Math.min(1, Number(lim.right)) : 1
+    const maxBottom = lim && Number.isFinite(Number(lim.bottom)) ? Math.min(1, Number(lim.bottom)) : 1
     const extra = 0.03
-    const left = Math.max(0, Number(base.x) || 0)
-    const top = Math.max(0, Number(base.y) || 0)
-    const right = Math.min(1, x0 + w0 + 0.035 + extra)
-    const bottom = Math.min(1, y0 + h0 + 0.035 + extra)
+    const left = Math.max(minLeft, Number(base.x) || 0)
+    const top = Math.max(minTop, Number(base.y) || 0)
+    const right = Math.min(maxRight, x0 + w0 + 0.035 + extra)
+    const bottom = Math.min(maxBottom, y0 + h0 + 0.035 + extra)
     const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
     const width = round6(Math.max(0.02, right - left))
     const height = round6(Math.max(0.02, bottom - top))
     return { x: round6(left), y: round6(top), width: round6(Math.min(width, 1 - left)), height: round6(Math.min(height, 1 - top)) }
   }
+  // 每个切分项的外扩边界（与 plan.assignments 同序；同一页不同题目的相邻边不外扩）
+  const padBounds = paperAutoAssignLib.neighbourPadBounds(plan.assignments, 0.003)
   const paperId = info.paperId
   const splitOpts = options && typeof options === 'object' ? options : {}
   // 后台处理路径：子提交创建时即进入待初批（queued_initial）；旧的手动切分路径保持 draft
@@ -153,9 +160,36 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
     })
 
     // 生成该题的切分页（派生行，保留整卷原图；一图多题时同一原图可派生到多道题，
-    // 多图一题时按原图上传顺序重排 page_no；带按题裁切区域 crop）
-    for (let i = 0; i < group.pages.length; i += 1) {
-      const entry = group.pages[i]
+    // 多图一题时按来源整卷页号重排 page_no；带按题裁切区域 crop）
+    // 切片页序以「来源整卷页号」为准（整卷第 1 页在前），不依赖上游传入顺序；
+    // 同一来源页多块时按从上到下 / 从左到右。此前曾出现跨页题两页顺序颠倒（整卷第 1 页的切片排到了第 2 页）。
+    const sourceOrderKey = function (entry) {
+      const sd = entry && entry.data && typeof entry.data === 'object' ? entry.data : {}
+      const no = Number(sd.page_no)
+      if (Number.isFinite(no) && no > 0) return no
+      const seq = Number(sd.upload_seq)
+      if (Number.isFinite(seq) && seq > 0) return seq
+      const fallback = Number(entry && entry.seq)
+      return Number.isFinite(fallback) && fallback > 0 ? fallback : 0
+    }
+    const groupPages = group.pages.slice().sort(function (x, y) {
+      const ox = sourceOrderKey(x)
+      const oy = sourceOrderKey(y)
+      if (ox !== oy) return ox - oy
+      const cx = x && x.crop && typeof x.crop === 'object' ? x.crop : null
+      const cy = y && y.crop && typeof y.crop === 'object' ? y.crop : null
+      if (cx && cy) {
+        const yx = Number(cx.y)
+        const yy = Number(cy.y)
+        if (Number.isFinite(yx) && Number.isFinite(yy) && yx !== yy) return yx - yy
+        const xx = Number(cx.x)
+        const xy = Number(cy.x)
+        if (Number.isFinite(xx) && Number.isFinite(xy) && xx !== xy) return xx - xy
+      }
+      return (Number(x && x.order) || 0) - (Number(y && y.order) || 0)
+    })
+    for (let i = 0; i < groupPages.length; i += 1) {
+      const entry = groupPages[i]
       const sourceData = entry.data && typeof entry.data === 'object' ? entry.data : {}
       const derivedId = derivedPageIds[i]
       const pageData = Object.assign({}, sourceData, {
@@ -171,7 +205,7 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
         source_page_id: entry.page_id,
         source_page_no: Number(sourceData.page_no) || Number(sourceData.upload_seq) || entry.seq,
         page_role: paperSubmissionLib.PAPER_PAGE_ROLE_DERIVED,
-        crop: splitCropOf(entry.crop),
+        crop: splitCropOf(entry.crop, padBounds[entry.order]),
         // 来源页是否保存了原始上传图（v0.1.200 之前上传的旧记录没有原图，之前被裁掉的边缘无法恢复）
         source_has_original_image: Boolean(String(sourceData.original_image_data || '').trim()),
         // 派生切片不复制整张原图（避免每道题都存一份 base64 把表/响应撑爆）：
@@ -234,8 +268,8 @@ async function applyPaperSplit(db, submissions, pagesTable, events, ctx, parentR
     split_done: true,
     queue_active: false,
     question_splits: splitMeta,
-    page_assignments: plan.assignments.map(function (item) {
-      return Object.assign({}, item, { crop: splitCropOf(item.crop) })
+    page_assignments: plan.assignments.map(function (item, index) {
+      return Object.assign({}, item, { crop: splitCropOf(item.crop, padBounds[index]) })
     }),
     child_submission_ids: childIds,
     page_count: plan.total_pages,

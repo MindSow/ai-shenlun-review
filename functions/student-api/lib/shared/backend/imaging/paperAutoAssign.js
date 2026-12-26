@@ -172,6 +172,45 @@ function readTextContent(content) {
 }
 
 /** 从视觉模型返回文本解析 {rotate, items:[{label, crop}]}；解析不出返回 null */
+/**
+ * 模型返回的裁切框容错归一化：
+ * 提示词要求「右侧/底部要到照片边缘或越过边框」，模型常给出略超出 1 的坐标（如 x+width=1.04）。
+ * 旧逻辑直接判非法丢弃 → 那一题就像没识别到一样（整卷报「未识别到部分题目的作答区域」）。
+ * 这里先按严格规则归一；不合法但框体大部分落在图内（与图内交集 ≥60%）时，把越界部分夹回 [0,1]；
+ * 真正跑到图外（交集很小/坐标非数字/过小）仍返回 null，不误按整页切。
+ */
+function normalizeModelCrop(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const strict = normalizeCrop(raw)
+  if (strict) return strict
+  const toNum = function (v) {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return NaN
+    return Number(v)
+  }
+  const x = toNum(raw.x)
+  const y = toNum(raw.y)
+  const width = toNum(raw.width)
+  const height = toNum(raw.height)
+  if (![x, y, width, height].every(function (v) { return Number.isFinite(v) })) return null
+  if (width <= 0 || height <= 0) return null
+  const left = Math.max(0, x)
+  const top = Math.max(0, y)
+  const right = Math.min(1, x + width)
+  const bottom = Math.min(1, y + height)
+  const insideW = right - left
+  const insideH = bottom - top
+  const minSide = 0.02
+  if (insideW < minSide || insideH < minSide) return null
+  if ((insideW * insideH) / (width * height) < 0.6) return null
+  const round5 = function (v) { return Math.round(v * 100000) / 100000 }
+  const rx = round5(left)
+  const ry = round5(top)
+  const rw = round5(Math.min(insideW, 1 - rx))
+  const rh = round5(Math.min(insideH, 1 - ry))
+  if (rw < minSide || rh < minSide) return null
+  return { x: rx, y: ry, width: rw, height: rh }
+}
+
 function parseAutoAssignModelText(text) {
   const raw = stripDecorations(text)
   if (!raw) return null
@@ -262,7 +301,9 @@ function parseAutoAssignModelText(text) {
         for (let k = 0; k < list.length; k += 1) {
           const rawCrop = list[k] && typeof list[k] === 'object' && list[k].crop !== undefined ? list[k].crop : list[k]
           if (rawCrop && typeof rawCrop === 'object') {
-            const normalized = normalizeCrop(rawCrop)
+            let normalized = normalizeCrop(rawCrop)
+            // 模型给的框略超出图片边缘（贴边作答框常见）：夹回图内而不是整题丢弃
+            if (!normalized) normalized = normalizeModelCrop(rawCrop)
             if (normalized) cropList.push(normalized)
           }
         }
@@ -457,11 +498,21 @@ function clampCrossQuestionCrops(chosen) {
         const lTop = lC.y
         const lBottom = lC.y + lC.height
         if (lBottom - uTop < 0.06) continue
-        let cut = (uBottom + lTop) / 2
-        cut = Math.max(uTop + 0.02, Math.min(lBottom - 0.02, cut))
         const gap = 0.004
-        const newUpperBottom = Math.max(uTop + 0.02, cut - gap / 2)
-        const newLowerTop = Math.min(lBottom - 0.02, cut + gap / 2)
+        let newUpperBottom
+        let newLowerTop = lTop
+        if (lTop - uTop >= 0.06) {
+          // 主路径：模型常把上一题底边向下多画进下一题（提示词强调「底部要到照片边缘/越过边框」），
+          // 以上一题底边直接回剪到「下一题 crop 顶部 - gap」：重叠区整段归下一题，
+          // 不再按中点均分（均分会把下一题标题栏/作答框前半留给上一题切片）。
+          newUpperBottom = Math.max(uTop + 0.02, Math.min(uBottom, lTop - gap))
+        } else {
+          // 异常：两题从几乎同一高度开始 → 按中点切开，至少保证不重叠、不切没
+          let cut = (uBottom + lTop) / 2
+          cut = Math.max(uTop + 0.02, Math.min(lBottom - 0.02, cut))
+          newUpperBottom = Math.max(uTop + 0.02, cut - gap / 2)
+          newLowerTop = Math.min(lBottom - 0.02, cut + gap / 2)
+        }
         if (Math.abs(newUpperBottom - uBottom) > 1e-6) {
           uC.height = round6(Math.max(0.02, newUpperBottom - uTop))
           changed = true
@@ -482,6 +533,65 @@ function clampCrossQuestionCrops(chosen) {
     entry.crop.height = round6(Math.max(0.02, Math.min(1 - entry.crop.y, entry.crop.height)))
   })
   return list
+}
+
+/**
+ * 相邻题目的切片外扩边界（纯逻辑）：落库前给每题 crop 向四周留 3.5%+ 余量时，
+ * 只允许往空白方向扩，不能越过同页其它题目的 crop（否则会把下一题标题栏 / 作答框带进上一题切片）。
+ * 返回与入参同序的相对边界 { left, top, right, bottom }：外扩后 crop 的左/上不得小于 left/top，
+ * 右/下不得大于 right/bottom；始终保留原始 crop 本身。
+ * @param {Array} assignments [{ page_id, question_id, crop }]
+ * @param {number} gap 相邻题目 crop 之间保留的间隙（默认 0.003）
+ */
+function neighbourPadBounds(assignments, gap) {
+  const list = Array.isArray(assignments) ? assignments : []
+  const g = Number.isFinite(Number(gap)) && Number(gap) > 0 ? Number(gap) : 0.003
+  const round6 = function (v) { return Math.round(v * 1000000) / 1000000 }
+  const eps = 0.002
+  const rows = list.map(function (item) {
+    const c = item && item.crop && typeof item.crop === 'object' ? item.crop : null
+    if (!c) return null
+    const x = Number(c.x)
+    const y = Number(c.y)
+    const w = Number(c.width)
+    const h = Number(c.height)
+    if (![x, y, w, h].every(function (v) { return Number.isFinite(v) })) return null
+    return {
+      pageId: String((item && item.page_id) || ''),
+      qid: String((item && item.question_id) || ''),
+      x: x,
+      y: y,
+      right: x + w,
+      bottom: y + h
+    }
+  })
+  return rows.map(function (ci, index) {
+    const bounds = { left: 0, top: 0, right: 1, bottom: 1 }
+    if (!ci) return bounds
+    for (let j = 0; j < rows.length; j += 1) {
+      if (j === index) continue
+      const cj = rows[j]
+      if (!cj || cj.pageId !== ci.pageId || cj.qid === ci.qid) continue
+      const overlapY = Math.min(ci.bottom, cj.bottom) - Math.max(ci.y, cj.y)
+      const overlapX = Math.min(ci.right, cj.right) - Math.max(ci.x, cj.x)
+      if (overlapY > 0) {
+        // 同一高度带内的左右相邻题：横向留边只到相邻题 crop 之前
+        if (cj.x >= ci.right - eps) bounds.right = Math.min(bounds.right, cj.x - g)
+        else if (cj.right <= ci.x + eps) bounds.left = Math.max(bounds.left, cj.right + g)
+      }
+      if (overlapX > 0) {
+        // 上下相邻题：底部余量不越过下一题 crop 顶部，顶部余量不越过上一题 crop 底部
+        if (cj.y >= ci.bottom - eps) bounds.bottom = Math.min(bounds.bottom, cj.y - g)
+        else if (cj.bottom <= ci.y + eps) bounds.top = Math.max(bounds.top, cj.bottom + g)
+      }
+    }
+    // 至少有原始 crop；边界不能把原 crop 裁掉
+    bounds.left = round6(Math.min(Math.max(0, bounds.left), ci.x))
+    bounds.top = round6(Math.min(Math.max(0, bounds.top), ci.y))
+    bounds.right = round6(Math.max(Math.min(1, bounds.right), ci.right))
+    bounds.bottom = round6(Math.max(Math.min(1, bounds.bottom), ci.bottom))
+    return bounds
+  })
 }
 
 function cropAreaOf(crop) {
@@ -642,6 +752,8 @@ module.exports = {
   matchQuestionLabel,
   readTextContent,
   parseAutoAssignModelText,
+  normalizeModelCrop,
+  neighbourPadBounds,
   mergeConnectedCrops,
   buildAutoAssignPrompt,
   buildCombinedVisionPrompt,

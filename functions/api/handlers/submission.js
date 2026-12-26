@@ -84,7 +84,7 @@ async function kickStudentPaperQueueFromList(waitMs) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             action: 'paper.processing.queue',
-            payload: { ts: ts, sig: sig, wait_ms: budget }
+            payload: { ts: ts, sig: sig, wait_ms: budget, background: true }
           }),
           signal: controller.signal
         })
